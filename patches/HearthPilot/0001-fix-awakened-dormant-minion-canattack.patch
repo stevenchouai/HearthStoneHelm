@@ -1,0 +1,49 @@
+diff --git a/exp/AdvisorEngine.cs b/exp/AdvisorEngine.cs
+index c110545..b0bd19e 100644
+--- a/exp/AdvisorEngine.cs
++++ b/exp/AdvisorEngine.cs
+@@ -1097,8 +1097,14 @@ internal static partial class TurnValueExperiment
+         m[GameTag.SPELLPOWER] = Math.Max(0, b.SpellPower);
+         if (b.ScriptData1 != 0) m[GameTag.TAG_SCRIPT_DATA_NUM_1] = b.ScriptData1;
+         if (b.ScriptData2 > 0) m[GameTag.TAG_SCRIPT_DATA_NUM_2] = b.ScriptData2;
+-        if (b.Dormant <= 0 && !DormantRules.HasState(m))
+-        {
++        if (b.Dormant <= 0)
++        {
++            // Live snapshot says the minion is no longer dormant (awakened / silenced / transformed).
++            // BoardZone.Add runs DormantRules.Initialize for any card with a Dormant definition
++            // (e.g. TIME_046 Cyborg Patriarch, 3 turns), which installs dormant private state here;
++            // it must be cleared together with the public tags, otherwise DORMANT/UNTOUCHABLE stay
++            // set and Minion.CanAttack stays false for the rest of the game (issue #27).
++            if (DormantRules.HasState(m)) DormantRules.LeavePlay(m);
+             m[GameTag.DORMANT] = 0;
+             m[GameTag.DORMANT_VISUAL] = 0;
+             m[GameTag.UNTOUCHABLE] = 0;
+diff --git a/exp/AdvisorLiveSmoke.Retail372.cs b/exp/AdvisorLiveSmoke.Retail372.cs
+index f6be449..9f0f4f7 100644
+--- a/exp/AdvisorLiveSmoke.Retail372.cs
++++ b/exp/AdvisorLiveSmoke.Retail372.cs
+@@ -613,6 +613,23 @@ internal static partial class TurnValueExperiment
+             dormant = game.Player2.BoardZone.Single(card => card.Card.Id == "CORE_UNG_809");
+             Assert(!dormant.IsDormant && !dormant.Untouchable && dormant.AttackDamage == 4 && dormant.Health == 5,
+                 "live dormant minion did not awaken with its hidden +3/+3 buff");
++
++            // Issue #27: a card with a Dormant definition (TIME_046 Cyborg Patriarch) that the live snapshot
++            // already reports as awake (and silenced) must not keep the engine's dormant private state from
++            // BoardZone.Add -> DormantRules.Initialize, otherwise it can never attack again.
++            var awakenedRequest = Request("DRUID", []);
++            awakenedRequest.OwnBoard = [new LiveBoardEntityDto {
++                EntityId = 604, CardId = "TIME_046", Attack = 3, Health = 12, Taunt = true,
++                Silenced = true, Dormant = 0, DormantTurns = 0, NumTurnsInPlay = 2, Exhausted = false
++            }];
++            awakenedRequest.EnemyBoard = [new LiveBoardEntityDto { EntityId = 605, CardId = "CS2_182", Attack = 4, Health = 5 }];
++            var awakenedGame = Build(awakenedRequest);
++            var patriarch = awakenedGame.Player1.BoardZone.Single(minion => minion.Card.Id == "TIME_046");
++            Assert(!patriarch.IsDormant && !patriarch.Untouchable && !DormantRules.HasState(patriarch) && patriarch.CanAttack,
++                "awakened dormant-definition minion stayed untouchable after live restore");
++            Assert(awakenedGame.Player1.Options().Any(option => option.PlayerTaskType == PlayerTaskType.MINION_ATTACK &&
++                    option.Source?.Card?.Id == "TIME_046"),
++                "awakened dormant-definition minion had no attack option in the restored live snapshot");
+         }
+ 
+         void VerifyStoredTreantAndOldGodAlias()
