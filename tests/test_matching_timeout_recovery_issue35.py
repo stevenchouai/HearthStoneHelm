@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from hshelm_operator.actuator import battle_entry, fsm_action
-from hshelm_operator.core.adapters.platform import macos as mac_plat
+from hpc_operator.actuator import battle_entry, fsm_action
+from hpc_operator.core.adapters.platform import macos as mac_plat
 
 
 def test_macos_matching_cancel_and_error_modal_detection():

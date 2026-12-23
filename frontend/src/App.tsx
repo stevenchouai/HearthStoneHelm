@@ -474,7 +474,11 @@ function InnerShell({
           </aside>
         )}
 
-        <div className="hs-main-scroll">
+        <div
+          className={`hs-main-scroll${
+            activeTab === 'cockpit' && !showInitPage && status ? ' is-cockpit-viewport' : ''
+          }`}
+        >
           <main className="hs-main-container" style={{ width: '100%' }}>
             {showInitPage ? (
               <InitializationPage

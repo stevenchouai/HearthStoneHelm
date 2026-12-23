@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import psutil
 import pytest
 
-from hshelm_strategies.hsbox.box_api import box_processes, health, launcher
+from hpc_strategies.hsbox.box_api import box_processes, health, launcher
 
 EXE = r"C:\炉石传说盒子\HSAng.exe"
 BROWSER = r"C:\炉石传说盒子\browser.exe"

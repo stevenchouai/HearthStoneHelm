@@ -3,8 +3,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from engine import automation, schedule, state
-from hshelm_sim_pilot.advisor import ReadOnlyAdvisor
-from hshelm_sim_pilot.planner import HearthPilotPlanner
+from hpc_sim_pilot.advisor import ReadOnlyAdvisor
+from hpc_sim_pilot.planner import HearthPilotPlanner
 
 
 GAME = (Path(__file__).parent / "fixtures/standard_cthun_druid_match.power.log").read_bytes()

@@ -1641,3 +1641,415 @@ html:not([data-overlay]) #root {
 .hs-permission-row + .hs-permission-row {
   border-top: 1px solid var(--hs-shell-ring);
 }
+
+/* ============================================================
+   Flight-Deck One-Screen Cockpit Layout (Ladder + Arena)
+   ============================================================ */
+.hs-deck-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hs-deck-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hs-deck-header-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+.hs-deck-pill {
+  height: 30px;
+  max-width: 240px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--hs-shell-ring);
+  background: var(--hs-card-bg);
+  color: var(--hs-text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 0.16s var(--hs-ease), background-color 0.16s var(--hs-ease),
+    color 0.16s var(--hs-ease);
+}
+
+.hs-deck-pill:hover {
+  border-color: color-mix(in srgb, var(--hs-accent) 45%, var(--hs-shell-ring));
+  background: var(--hs-card-elevated);
+}
+
+.hs-deck-pill.is-warning {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.36);
+  color: #d97706;
+}
+
+[data-theme='dark'] .hs-deck-pill.is-warning {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+}
+
+.hs-deck-pill.is-warning:hover {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.hs-deck-pill.is-subtle {
+  background: var(--hs-card-elevated);
+  color: var(--hs-text-secondary);
+  font-weight: 500;
+}
+
+.hs-deck-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.hs-deck-pill-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hs-deck-body {
+  display: grid;
+  grid-template-columns: minmax(348px, 404px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.hs-deck-left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hs-deck-right {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hs-deck-left .hs-action-dock {
+  padding: 12px 14px;
+  gap: 10px;
+  border-radius: 14px;
+  flex-shrink: 0;
+}
+
+.hs-deck-left .hs-mode-btn-row {
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 152px), 1fr));
+}
+
+.hs-deck-left .hs-mode-cta {
+  padding: 9px 11px;
+  gap: 9px;
+  border-radius: 10px;
+}
+
+.hs-deck-left .hs-mode-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+
+.hs-deck-left .hs-mode-title {
+  font-size: 13.5px;
+}
+
+.hs-deck-left .hs-mode-sub {
+  font-size: 11px;
+  margin-top: 1px;
+}
+
+.hs-deck-left .hs-utility-strip {
+  padding-top: 9px;
+  gap: 6px;
+}
+
+.hs-deck-config-card {
+  border-radius: 14px;
+}
+
+.hs-deck-config-card > .hs-bezel-inner {
+  padding: 13px 14px;
+  height: auto;
+}
+
+.hs-deck-left .hs-inference-bar {
+  padding: 7px 10px;
+  margin-bottom: 7px;
+  border-radius: 9px;
+}
+
+.hs-deck-left .hs-class-chips {
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.hs-deck-left .hs-class-chip {
+  padding: 3px 8px;
+  font-size: 11.5px;
+  border-radius: 8px;
+}
+
+.hs-deck-left .hs-deck-code-bar {
+  margin-top: 8px;
+  padding: 6px 8px 6px 10px;
+}
+
+.hs-telemetry-strip.is-compact {
+  flex-shrink: 0;
+  border-radius: 14px;
+}
+
+.hs-telemetry-strip.is-compact .hs-telemetry-cell {
+  padding: 9px 12px;
+  gap: 9px;
+}
+
+.hs-telemetry-strip.is-compact .hs-telemetry-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.hs-telemetry-strip.is-compact .hs-metric-value {
+  font-size: 16.5px;
+  margin-top: 1px;
+  line-height: 1.25;
+}
+
+.hs-telemetry-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--hs-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hs-deck-monitor-card {
+  flex: 0 0 auto;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.hs-deck-monitor-card > .hs-bezel-inner {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 11px 14px;
+  height: auto;
+}
+
+.hs-deck-monitor-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.hs-deck-monitor-scroll::-webkit-scrollbar,
+.hs-deck-left::-webkit-scrollbar {
+  width: 5px;
+}
+
+.hs-deck-monitor-scroll::-webkit-scrollbar-thumb,
+.hs-deck-left::-webkit-scrollbar-thumb {
+  background: var(--hs-shell-ring);
+  border-radius: 999px;
+}
+
+.hs-strategy-idle-bar {
+  margin-top: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--hs-card-elevated);
+  border: 1px solid var(--hs-shell-ring);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.hs-strategy-idle-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--hs-accent-soft);
+  color: var(--hs-accent);
+  border: 1px solid var(--hs-shell-ring);
+}
+
+.hs-route-chain.is-compact {
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.hs-route-chain.is-compact .hs-route-step {
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  gap: 8px;
+}
+
+.hs-arena-eval-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 8px;
+}
+
+.hs-deck-log-card {
+  flex: 1;
+  min-height: 220px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.hs-deck-log-card > .hs-bezel-inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 11px 14px 12px;
+}
+
+.hs-deck-log-card .hs-terminal {
+  flex: 1;
+  min-height: 160px;
+  height: 360px;
+}
+
+.hs-deck-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 11px;
+  border-radius: 9px;
+  background: var(--hs-card-elevated);
+  border: 1px solid var(--hs-shell-ring);
+  font-size: 11.5px;
+  color: var(--hs-text-muted);
+  line-height: 1.45;
+}
+
+.hs-deck-footer-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hs-deck-footer-notice > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hs-deck-footer-hotkey {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Desktop One-Screen Viewport Lock (Zero Page Scroll for Live Logs) */
+@media (min-width: 1080px) and (min-height: 640px) {
+  .hs-main-scroll.is-cockpit-viewport {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    scrollbar-gutter: auto;
+  }
+
+  .hs-main-scroll.is-cockpit-viewport .hs-main-container {
+    flex: 1;
+    min-height: 0;
+    max-width: 1560px;
+    padding: 10px 18px 8px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .hs-main-scroll.is-cockpit-viewport .hs-deck-root {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .hs-main-scroll.is-cockpit-viewport .hs-deck-body {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .hs-main-scroll.is-cockpit-viewport .hs-deck-left {
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-right: 3px;
+  }
+
+  .hs-main-scroll.is-cockpit-viewport .hs-deck-right {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .hs-main-scroll.is-cockpit-viewport .hs-deck-monitor-card {
+    max-height: 44%;
+  }
+
+  .hs-main-scroll.is-cockpit-viewport .hs-deck-log-card .hs-terminal {
+    height: 0;
+  }
+}
+
+@media (max-width: 1079px) {
+  .hs-deck-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hs-deck-footer {
+    flex-wrap: wrap;
+  }
+
+  .hs-deck-footer-notice > span {
+    white-space: normal;
+  }
+}

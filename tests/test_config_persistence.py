@@ -8,17 +8,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 for cand in (
     ROOT / "desktop",
-    ROOT / "packages" / "hshelm-protocol" / "src",
-    ROOT / "packages" / "hshelm-operator" / "src",
-    ROOT / "packages" / "hshelm-strategies" / "src",
-    ROOT / "packages" / "hshelm-sim-pilot" / "src",
+    ROOT / "packages" / "hpc-protocol" / "src",
+    ROOT / "packages" / "hpc-operator" / "src",
+    ROOT / "packages" / "hpc-strategies" / "src",
+    ROOT / "packages" / "hpc-sim-pilot" / "src",
 ):
     s = str(cand)
     if cand.is_dir() and s not in sys.path:
         sys.path.insert(0, s)
 
 from engine import settings, state  # noqa: E402
-from hshelm_operator.perception import config as cfg_mod  # noqa: E402
+from hpc_operator.perception import config as cfg_mod  # noqa: E402
 
 
 def test_default_log_root_uses_host_platform_when_no_installation_found(monkeypatch):
@@ -150,7 +150,7 @@ def test_concurrent_theme_and_settings_saves_preserve_all_keys(tmp_path, monkeyp
 
 
 def test_sqlite_config_row_level_update_preserves_unrelated_keys(tmp_path):
-    from hshelm_operator.perception import config_store
+    from hpc_operator.perception import config_store
 
     cfg_path = tmp_path / "ui_config.json"
     cfg_path.write_text(json.dumps({"name": "Hero#7777", "strategy": "hsbox"}), encoding="utf-8")

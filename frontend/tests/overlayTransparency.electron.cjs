@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const project = path.resolve(__dirname, '../..');
-app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'hshelm-overlay-render-')));
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'hpc-overlay-render-')));
 app.dock?.hide();
 app.on('window-all-closed', () => {});
 

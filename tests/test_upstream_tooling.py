@@ -127,8 +127,8 @@ def test_sync_arriver_fast_forward_and_three_way_merge(tmp_path: Path):
     _git(upstream_repo, "commit", "-m", "upstream hotfix")
     new_sha = _git(upstream_repo, "rev-parse", "HEAD")
 
-    # Create local HearthStoneHelm workspace with local edit at top of shared.py
-    workspace = tmp_path / "hs-helm"
+    # Create local HearthPilot-Client workspace with local edit at top of shared.py
+    workspace = tmp_path / "hpc-workspace"
     local_arr = workspace / "hslegend-arriver"
     local_arr.mkdir(parents=True)
     (local_arr / "untouched.py").write_text("VAL = 1\n", encoding="utf-8", newline="\n")
@@ -193,7 +193,7 @@ def test_sync_arriver_fast_forward_and_three_way_merge(tmp_path: Path):
 
 
 def test_planner_start_client_passes_no_bf16_for_legacy_cuda_gpu(tmp_path: Path):
-    from hshelm_sim_pilot.planner import HearthPilotPlanner
+    from hpc_sim_pilot.planner import HearthPilotPlanner
 
     pilot_root = tmp_path / "HearthPilot"
     (pilot_root / "client").mkdir(parents=True)
@@ -236,7 +236,7 @@ def test_planner_start_client_passes_no_bf16_for_legacy_cuda_gpu(tmp_path: Path)
     with (
         patch.dict(sys.modules, {"decision_client": fake_mod}),
         patch(
-            "hshelm_sim_pilot.hardware.probe_torch_runtime_subprocess",
+            "hpc_sim_pilot.hardware.probe_torch_runtime_subprocess",
             return_value={"torch_ok": True, "cuda_ok": True, "bf16_ok": False},
         ),
     ):
@@ -246,7 +246,7 @@ def test_planner_start_client_passes_no_bf16_for_legacy_cuda_gpu(tmp_path: Path)
     with (
         patch.dict(sys.modules, {"decision_client": fake_mod}),
         patch(
-            "hshelm_sim_pilot.hardware.probe_torch_runtime_subprocess",
+            "hpc_sim_pilot.hardware.probe_torch_runtime_subprocess",
             return_value={"torch_ok": True, "cuda_ok": True, "bf16_ok": True},
         ),
     ):
@@ -275,16 +275,16 @@ def test_sync_arriver_path_map_merges_into_migrated_packages_and_preserves_shims
     ws = tmp_path / "workspace"
     shim_fsm = ws / "hslegend-arriver" / "FSM_action.py"
     shim_fsm.parent.mkdir(parents=True)
-    shim_text = "import sys as _sys\nimport hshelm_operator.actuator.fsm_action as _target\n_sys.modules[__name__] = _target\n"
+    shim_text = "import sys as _sys\nimport hpc_operator.actuator.fsm_action as _target\n_sys.modules[__name__] = _target\n"
     shim_fsm.write_text(shim_text, encoding="utf-8")
 
-    real_fsm = ws / "packages/hshelm-operator/src/hshelm_operator/actuator/fsm_action.py"
+    real_fsm = ws / "packages/hpc-operator/src/hpc_operator/actuator/fsm_action.py"
     real_fsm.parent.mkdir(parents=True)
     real_fsm.write_text(
-        "from hshelm_operator.actuator import click_driver as click\n\ndef step():\n    return 'v1'\n",
+        "from hpc_operator.actuator import click_driver as click\n\ndef step():\n    return 'v1'\n",
         encoding="utf-8",
     )
-    real_reader = ws / "packages/hshelm-strategies/src/hshelm_strategies/hsbox/box_api/reader.py"
+    real_reader = ws / "packages/hpc-strategies/src/hpc_strategies/hsbox/box_api/reader.py"
     real_reader.parent.mkdir(parents=True)
     real_reader.write_text("VAL = 1\n", encoding="utf-8")
 
@@ -300,8 +300,8 @@ def test_sync_arriver_path_map_merges_into_migrated_packages_and_preserves_shims
                         "mode": "three-way-merge",
                         "commit": base_sha,
                         "path_map": {
-                            "FSM_action.py": "packages/hshelm-operator/src/hshelm_operator/actuator/fsm_action.py",
-                            "src/box_api/": "packages/hshelm-strategies/src/hshelm_strategies/hsbox/box_api/",
+                            "FSM_action.py": "packages/hpc-operator/src/hpc_operator/actuator/fsm_action.py",
+                            "src/box_api/": "packages/hpc-strategies/src/hpc_strategies/hsbox/box_api/",
                         },
                         "ignore_paths": [],
                     }
@@ -316,7 +316,7 @@ def test_sync_arriver_path_map_merges_into_migrated_packages_and_preserves_shims
     assert res["conflicts"] == []
     # Real migrated files received upstream updates
     merged = real_fsm.read_text(encoding="utf-8")
-    assert "from hshelm_operator.actuator import click_driver as click" in merged
+    assert "from hpc_operator.actuator import click_driver as click" in merged
     assert "return 'v2-upstream'" in merged
     assert real_reader.read_text(encoding="utf-8") == "VAL = 2\n"
     # Shim in hslegend-arriver/ remained 100% untouched!
@@ -341,7 +341,7 @@ def test_sync_arriver_empty_dir_maps_directly_into_packages_and_skips_unmapped(t
     new_sha = _git(upstream_repo, "rev-parse", "HEAD")
 
     ws = tmp_path / "workspace_direct"
-    real_fsm = ws / "packages/hshelm-operator/src/hshelm_operator/actuator/fsm_action.py"
+    real_fsm = ws / "packages/hpc-operator/src/hpc_operator/actuator/fsm_action.py"
     real_fsm.parent.mkdir(parents=True)
     real_fsm.write_text("VAL = 1\n", encoding="utf-8")
 
@@ -357,7 +357,7 @@ def test_sync_arriver_empty_dir_maps_directly_into_packages_and_skips_unmapped(t
                         "mode": "three-way-merge",
                         "commit": base_sha,
                         "path_map": {
-                            "FSM_action.py": "packages/hshelm-operator/src/hshelm_operator/actuator/fsm_action.py",
+                            "FSM_action.py": "packages/hpc-operator/src/hpc_operator/actuator/fsm_action.py",
                         },
                         "ignore_paths": [],
                     }

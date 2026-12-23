@@ -86,14 +86,14 @@ export const ExternalStrategyModal: React.FC<ExternalStrategyModalProps> = ({
 
   const handleBrowseLocalDir = async () => {
     if (!window.hsDesktop?.pickDirectory) return;
-    const picked = await window.hsDesktop.pickDirectory('选择包含 hshelm.toml 的本地策略目录');
+    const picked = await window.hsDesktop.pickDirectory('选择包含 hpc.toml 的本地策略目录');
     if (picked) setLocalDirPath(picked);
   };
 
   const handleMountLocalDir = async () => {
     const trimmed = localDirPath.trim();
     if (!trimmed) {
-      message.warning('请输入包含 hshelm.toml 的本地策略目录绝对路径');
+      message.warning('请输入包含 hpc.toml 的本地策略目录绝对路径');
       return;
     }
     setBusyKey('mount_dir');
@@ -324,7 +324,7 @@ export const ExternalStrategyModal: React.FC<ExternalStrategyModalProps> = ({
             children: (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div>
-                  <Text strong>挂载包含 hshelm.toml 的本地策略目录</Text>
+                  <Text strong>挂载包含 hpc.toml 的本地策略目录</Text>
                   <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                     <Input
                       value={localDirPath}

@@ -2,15 +2,15 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from hshelm_operator.actuator.fsm_runtime import ocr_probes
-from hshelm_operator.core.adapters.legacy.actions import PlayCardAction
-from hshelm_operator.core.adapters.legacy.recommendation import AdaptedAction
-from hshelm_operator.core.application.recommendation_flow import (
+from hpc_operator.actuator.fsm_runtime import ocr_probes
+from hpc_operator.core.adapters.legacy.actions import PlayCardAction
+from hpc_operator.core.adapters.legacy.recommendation import AdaptedAction
+from hpc_operator.core.application.recommendation_flow import (
     FlowStepStatus,
     RecommendationFlow,
 )
-from hshelm_operator.core.domain.recommendation import ActionKind, ProposedAction, SlotRef
-from hshelm_operator.telemetry import battle_record
+from hpc_operator.core.domain.recommendation import ActionKind, ProposedAction, SlotRef
+from hpc_operator.telemetry import battle_record
 
 
 class _DummyFrame:
@@ -340,10 +340,10 @@ def test_box_dom_unsupported_banner_and_choice_fallback_for_assemble_discover_ti
     """When HSBox shows '推荐打法暂未适配当前版本' or repeatedly fails while a GENERAL choice
     (2x2 Assemble like BE_087 至暗深处, Discover 1-4, or Timeline) is open, automatically pick
     a valid option instead of stalling the turn until rope."""
-    from hshelm_operator.core.adapters.legacy.actions import AssembleChoiceAction, DiscoverChoiceAction
-    from hshelm_operator.core.adapters.legacy.recommendation import RecommendationAdapter
-    from hshelm_strategies.hsbox.box_api.reader import BoxApiRecommendationReader, BoxDomSource
-    from hshelm_strategies.hsbox.ocr.stable_reader import OcrRejectedError
+    from hpc_operator.core.adapters.legacy.actions import AssembleChoiceAction, DiscoverChoiceAction
+    from hpc_operator.core.adapters.legacy.recommendation import RecommendationAdapter
+    from hpc_strategies.hsbox.box_api.reader import BoxApiRecommendationReader, BoxDomSource
+    from hpc_strategies.hsbox.ocr.stable_reader import OcrRejectedError
 
     # 1) BoxDomSource + BoxApiRecommendationReader detects '推荐打法暂未适配当前版本' and skips OCR
     class _UnsupportedDom(BoxDomSource):

@@ -17,7 +17,7 @@ from env_bootstrap import DEFAULT_CHECKPOINT_FILENAME, DEFAULT_CHECKPOINT_SHA256
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / ".local-tools"
-SIM = Path("packages/hshelm-sim-pilot")
+SIM = Path("packages/hpc-sim-pilot")
 PILOT = SIM / "vendor/HearthPilot"
 WINDOWS = sys.platform == "win32"
 PYTHON = "3.12.13"
@@ -154,7 +154,7 @@ def bundle_dotnet(runtime: Path) -> None:
         shutil.copy2(home / name, dest / name)
     for subdir in ("host/fxr", "shared/Microsoft.NETCore.App"):
         shutil.copytree(home / subdir / version, dest / subdir / version)
-    for name, project in (("experiment", PILOT / "exp/Experiment.csproj"), ("simhost", SIM / "dotnet/HsHelmSimHost.csproj")):
+    for name, project in (("experiment", PILOT / "exp/Experiment.csproj"), ("simhost", SIM / "dotnet/HpcSimHost.csproj")):
         subprocess.run([cli, "publish", str(ROOT / project), "-c", "Release", "--self-contained", "false",
                         "-p:UseAppHost=false", "-p:DebugType=None", "-o", str(runtime / name)],
                        cwd=ROOT, check=True)

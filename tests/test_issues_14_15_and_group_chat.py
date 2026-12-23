@@ -24,7 +24,7 @@ def _load_script(name: str):
 # Issue #14: Small windowed mode template match & unselected deck guard
 # ---------------------------------------------------------------------------
 def test_issue14_small_window_downscale_upscale_template_match(tmp_path, monkeypatch):
-    from hshelm_operator.actuator import battle_entry
+    from hpc_operator.actuator import battle_entry
 
     # Create a crisp synthetic high-frequency button template at reference 1920x1080 scale
     rng = np.random.default_rng(42)
@@ -63,7 +63,7 @@ def test_issue14_small_window_downscale_upscale_template_match(tmp_path, monkeyp
 
 
 def test_issue14_user_template_dir_takes_precedence_over_bundled(tmp_path, monkeypatch):
-    from hshelm_operator.actuator import battle_entry
+    from hpc_operator.actuator import battle_entry
 
     custom = np.tile(np.linspace(20, 230, 80, dtype=np.uint8), (32, 1))
     user_dir = tmp_path / "ui_templates"
@@ -82,7 +82,7 @@ def test_issue14_user_template_dir_takes_precedence_over_bundled(tmp_path, monke
 
 
 def test_issue14_unselected_deck_grey_start_button_blocks_click(monkeypatch):
-    from hshelm_operator.actuator import battle_entry, fsm_action
+    from hpc_operator.actuator import battle_entry, fsm_action
 
     # Simulate deck_select screen where start button is greyed out (visible=False, low score ~0.20)
     monkeypatch.setattr(fsm_action, "quitting_flag", False)
@@ -186,7 +186,7 @@ def test_issue15_activate_preserves_verified_cu124_overlay_across_upgrades(tmp_p
 # Group Chat Bug: empty/placeholder/stale MY_NAME still tracks my turn
 # ---------------------------------------------------------------------------
 def test_group_chat_empty_or_stale_my_name_tracks_my_turn(monkeypatch):
-    from hshelm_operator.perception import log_state
+    from hpc_operator.perception import log_state
 
     for bad_name in ("", "YOURNAME#1234", "OldAccount#9999"):
         monkeypatch.setattr(log_state, "MY_NAME", bad_name)
@@ -241,7 +241,7 @@ def test_group_chat_empty_or_stale_my_name_tracks_my_turn(monkeypatch):
 
 
 def test_training_worker_metric_scalar_handles_cuda_like_tensors():
-    from hshelm_sim_pilot import training_worker
+    from hpc_sim_pilot import training_worker
 
     class FakeCudaScalarTensor:
         def __init__(self, val: float):

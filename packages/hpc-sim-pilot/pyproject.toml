@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hpc-sim-pilot"
+version = "0.2.0"
+description = "AGPL-3.0 FasterStone simulator bridge, real HearthPilot AutoStoneNet advisor, and RL training/evaluation engine"
+readme = "README.md"
+license = { text = "AGPL-3.0-or-later" }
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "hpc-protocol",
+    "numpy>=2.0",
+]
+
+[project.optional-dependencies]
+torch = ["torch>=2.3"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -7,8 +7,8 @@ import time
 from datetime import datetime
 from typing import Any, Optional
 
-from hshelm_operator.perception import config as cfg_mod
-from hshelm_operator.perception import hs_logging
+from hpc_operator.perception import config as cfg_mod
+from hpc_operator.perception import hs_logging
 
 from . import arena, automation, resident, state
 

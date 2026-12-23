@@ -33,20 +33,20 @@ SCRIPTS_ROOT = REPO_ROOT / "scripts"
 if str(SCRIPTS_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_ROOT))
 
-from hshelm_operator.actuator import click_driver as hs_click  # noqa: E402
-from hshelm_operator.actuator.fsm_runtime import concede as fsm_concede  # noqa: E402
-from hshelm_operator.core.adapters.input.humanization.targeting import HAND_CARD_X, hand_card_box  # noqa: E402
-from hshelm_operator.core.adapters.platform import macos as mac_plat  # noqa: E402
-from hshelm_operator.core.domain.recommendation import ActionKind, ProposedAction, SlotRef  # noqa: E402
-from hshelm_operator.core.operation_api import DecisionEnginePort, OperationLayer  # noqa: E402
-from hshelm_operator.viewport import display_mapping  # noqa: E402
-from hshelm_sim_pilot.planner import (  # noqa: E402
+from hpc_operator.actuator import click_driver as hs_click  # noqa: E402
+from hpc_operator.actuator.fsm_runtime import concede as fsm_concede  # noqa: E402
+from hpc_operator.core.adapters.input.humanization.targeting import HAND_CARD_X, hand_card_box  # noqa: E402
+from hpc_operator.core.adapters.platform import macos as mac_plat  # noqa: E402
+from hpc_operator.core.domain.recommendation import ActionKind, ProposedAction, SlotRef  # noqa: E402
+from hpc_operator.core.operation_api import DecisionEnginePort, OperationLayer  # noqa: E402
+from hpc_operator.viewport import display_mapping  # noqa: E402
+from hpc_sim_pilot.planner import (  # noqa: E402
     DEFAULT_PILOT_ROOT,
     HearthPilotPlanner,
     list_strategy_labels,
     probe_hearthpilot_environment,
 )
-from hshelm_strategies.hsbox.ocr.paddle_adapter import PaddleOcrAdapter  # noqa: E402
+from hpc_strategies.hsbox.ocr.paddle_adapter import PaddleOcrAdapter  # noqa: E402
 
 
 class RecordingClickStub:
@@ -512,7 +512,7 @@ def test_hearthpilot_winrate_bridges_to_concede():
 
 
 def test_recommendation_flow_postconditions_for_old_god_discover_target_assemble_and_timeline():
-    from hshelm_operator.core.application.recommendation_flow import FlowStepStatus
+    from hpc_operator.core.application.recommendation_flow import FlowStepStatus
 
     click_stub = RecordingClickStub()
     op = OperationLayer(click_module=click_stub, sleep_func=lambda _s: None, output_func=lambda _m: None)
@@ -659,7 +659,7 @@ def test_real_mps_offline_power_log_replay():
 
 
 def test_cosmetic_hero_skin_deckstring_normalization_and_decks_log(tmp_path):
-    from hshelm_sim_pilot.planner import (
+    from hpc_sim_pilot.planner import (
         normalize_deckstring_hero,
         parse_decks_log_file,
     )
@@ -689,8 +689,8 @@ def test_cosmetic_hero_skin_deckstring_normalization_and_decks_log(tmp_path):
 
 def test_trained_deck_catalog_no_hardcoded_fallback():
     import pytest
-    from hshelm_operator.perception import config
-    from hshelm_sim_pilot.planner import HearthPilotPlanner, list_strategy_labels
+    from hpc_operator.perception import config
+    from hpc_sim_pilot.planner import HearthPilotPlanner, list_strategy_labels
 
     labels = list_strategy_labels()
     assert len(labels) >= 40
@@ -712,7 +712,7 @@ def test_macos_hero_power_never_cancels_reticle_mid_gesture():
     is_allowed_hearthstone_foreground() initially reports False.
     """
     from pynput.mouse import Button
-    from hshelm_operator.actuator.manual_controller import ClickExecutor, Target
+    from hpc_operator.actuator.manual_controller import ClickExecutor, Target
 
     sent_clicks: list[tuple[int, int, object]] = []
 
@@ -760,8 +760,8 @@ def test_identity_key_matches_recommendation_flow_blacklist_format():
     """Ensure untargeted actions (e.g. PREPARE_CARD / TRADE_CARD) share identical
     identity keys between HearthPilotPlanner and RecommendationFlow._action_identity.
     """
-    from hshelm_operator.core.application.recommendation_flow import RecommendationFlow
-    from hshelm_operator.core.adapters.legacy.recommendation import RecommendationAdapter
+    from hpc_operator.core.application.recommendation_flow import RecommendationFlow
+    from hpc_operator.core.adapters.legacy.recommendation import RecommendationAdapter
 
     planner = HearthPilotPlanner(client=SimpleNamespace(), respect_wall_timers=False)
     card_t = _make_card("81", "CATA_131", "SPELL", name="预备卡", zone_pos=1)
@@ -850,7 +850,7 @@ def test_whitebox_assemble_choice_routing_and_masked_options():
 
 
 def test_whitebox_windfury_repeat_attack_in_local_mode():
-    from hshelm_operator.core.application.recommendation_flow import FlowStepStatus
+    from hpc_operator.core.application.recommendation_flow import FlowStepStatus
 
     click_stub = RecordingClickStub()
     op = OperationLayer(click_module=click_stub, sleep_func=lambda _s: None, output_func=lambda _m: None)
@@ -1083,8 +1083,8 @@ def test_whitebox_hand_target_play_card_cata161_board_vs_hand_location_target_an
 
 
 def test_whitebox_hero_power_choose_one_hero_card_and_power_log_choice_lifecycle():
-    from hshelm_operator.perception import log_op, log_state
-    from hshelm_operator.core.application.recommendation_flow import RecommendationFlow
+    from hpc_operator.perception import log_op, log_state
+    from hpc_operator.core.application.recommendation_flow import RecommendationFlow
 
     click_stub = RecordingClickStub()
     op = OperationLayer(click_module=click_stub, sleep_func=lambda _s: None, output_func=lambda _m: None)
@@ -1190,13 +1190,13 @@ def test_whitebox_hero_power_choose_one_hero_card_and_power_log_choice_lifecycle
 def test_macos_cmd_dot_hotkey_and_post_game_telemetry_reset() -> None:
     """Verify macOS Cmd+. hotkey detection and idle/post-game telemetry reset."""
     from types import SimpleNamespace
-    from hshelm_operator.core.adapters.platform.macos import (
+    from hpc_operator.core.adapters.platform.macos import (
         MAC_VK_LCMD,
         MAC_VK_PERIOD,
         MacOSHotkeyManager,
     )
     from engine import state as engine_state, system as engine_system
-    from hshelm_operator.actuator import fsm_action as FSM_action
+    from hpc_operator.actuator import fsm_action as FSM_action
 
     mgr = MacOSHotkeyManager()
     pressed = {MAC_VK_LCMD, MAC_VK_PERIOD}
@@ -1271,7 +1271,7 @@ def test_env_bootstrap_covers_operation_and_hearthpilot_layers() -> None:
 def test_strategy_options_include_deck_codes_and_theme_persistence(tmp_path) -> None:
     """Verify all 52 HearthPilot strategy options expose deck_code and theme_mode persists."""
     from engine import settings as engine_settings, system as engine_system
-    from hshelm_operator.perception import config
+    from hpc_operator.perception import config
 
     opts = [o for o in config.strategy_options() if o["key"].startswith("hearthpilot:")]
     assert len(opts) >= 50
@@ -1292,8 +1292,8 @@ def test_strategy_options_include_deck_codes_and_theme_persistence(tmp_path) -> 
 
 def test_rewind_timeline_decision_and_game_reset_state_recovery() -> None:
     """Verify Death Knight Rewind (TIME_610 昨日之影) Keep/Undo evaluation & GAME_RESET phantom cleanup."""
-    from hshelm_operator.perception import log_op, log_state
-    from hshelm_operator.perception.strategy import StrategyState
+    from hpc_operator.perception import log_op, log_state
+    from hpc_operator.perception.strategy import StrategyState
 
     # 1) Feed a Death Knight turn with a pre-existing damaged minion + Rewind summoning 4 shadows (211..214)
     setup_lines = [
@@ -1473,14 +1473,14 @@ def test_ctrl_q_hotkey_greeting_emote_and_modal_unfold_delay(monkeypatch) -> Non
     """Verify unified Ctrl+Q emergency hotkey, start-of-game greeting emote, and modal unfold wait."""
     from types import SimpleNamespace
     from engine import state as engine_state, system as engine_system
-    from hshelm_operator.actuator import click_driver as click_mod
-    from hshelm_operator.actuator import manual_controller
-    from hshelm_operator.core.adapters.platform.macos import (
+    from hpc_operator.actuator import click_driver as click_mod
+    from hpc_operator.actuator import manual_controller
+    from hpc_operator.core.adapters.platform.macos import (
         MAC_VK_LCTRL,
         MAC_VK_Q,
         MacOSHotkeyManager,
     )
-    from hshelm_operator.perception import config as config_mod
+    from hpc_operator.perception import config as config_mod
 
     assert engine_state.STOP_HOTKEY_DISPLAY == "Ctrl+Q"
 
@@ -1525,14 +1525,14 @@ def test_ctrl_q_hotkey_greeting_emote_and_modal_unfold_delay(monkeypatch) -> Non
     ex.timeline_click("undo")
     assert sleeps == [0.42, 0.42]
 
-    # Regression: HearthStoneHelm process must NEVER false-match as Hearthstone game client!
+    # Regression: HearthPilot-Client process must NEVER false-match as Hearthstone game client!
     import psutil
     monkeypatch.setattr(
         psutil,
         "process_iter",
         lambda _attrs=None: [
-            SimpleNamespace(info={"name": "HearthStoneHelm"}),
-            SimpleNamespace(info={"name": "HearthStoneHelm Helper (Renderer)"}),
+            SimpleNamespace(info={"name": "HearthPilot-Client"}),
+            SimpleNamespace(info={"name": "HearthPilot-Client Helper (Renderer)"}),
         ],
     )
     assert engine_system.is_process_running_by_names(("hearthstone", "炉石传说")) is False
@@ -1547,13 +1547,13 @@ def test_ctrl_q_hotkey_greeting_emote_and_modal_unfold_delay(monkeypatch) -> Non
 def test_hand_target_choice_old_god_targets_and_anti_rope_guard(monkeypatch) -> None:
     """Verify ChoiceType=TARGET hand selection (CATA_200/BE_036), Yogg/N'Zoth targets, and 32s anti-rope guard."""
     from types import SimpleNamespace
-    from hshelm_operator.actuator import fsm_action as FSM_action
-    from hshelm_operator.actuator import manual_controller
-    from hshelm_operator.core.adapters.legacy.recommendation import adapt_action
-    from hshelm_operator.core.application.recommendation_flow import RecommendationFlow
-    from hshelm_operator.perception import log_op, log_state
-    from hshelm_operator.perception.strategy import StrategyState
-    from hshelm_sim_pilot.planner import HearthPilotPlanner
+    from hpc_operator.actuator import fsm_action as FSM_action
+    from hpc_operator.actuator import manual_controller
+    from hpc_operator.core.adapters.legacy.recommendation import adapt_action
+    from hpc_operator.core.application.recommendation_flow import RecommendationFlow
+    from hpc_operator.perception import log_op, log_state
+    from hpc_operator.perception.strategy import StrategyState
+    from hpc_sim_pilot.planner import HearthPilotPlanner
 
     orig_my_name = log_state.MY_NAME
     log_state.MY_NAME = "Me#1234"
@@ -1693,7 +1693,7 @@ def test_old_god_second_ability_ignores_reordered_power_options():
     (putting BE_017t3 at subOption 1 and BE_017t5 at subOption 3). The visual 4-card Old God
     panel keeps the fixed card_rules.json slot order (BE_017t3 = slot 2, target_required=False).
     """
-    from hshelm_operator.core.adapters.legacy.recommendation import adapt_action
+    from hpc_operator.core.adapters.legacy.recommendation import adapt_action
 
     nzoth = _make_card("50", "BE_017", "MINION", name="恩佐斯，梦境之末", zone_pos=2)
     nzoth.num_turns_in_play = 1
@@ -1766,7 +1766,7 @@ def test_load_config_autofills_and_persists_default_log_root_and_battletag(tmp_p
 
 
 def test_prepare_action_displays_prepare_instead_of_trade():
-    from hshelm_operator.core.adapters.legacy.recommendation import adapt_action, describe_adapted
+    from hpc_operator.core.adapters.legacy.recommendation import adapt_action, describe_adapted
 
     prepare_card = SimpleNamespace(
         entity_id="901",
@@ -1838,9 +1838,9 @@ def test_prepare_action_displays_prepare_instead_of_trade():
 def test_model_target_deck_inference_and_activation_auto_sync(tmp_path: Path, monkeypatch):
     """Switching to a deck-specific HearthPilot model auto-syncs the matching deck strategy."""
     import json
-    from hshelm_operator.perception import config
-    from hshelm_sim_pilot.planner import HearthPilotPlanner
-    from hshelm_sim_pilot.training_service import HearthPilotTrainingService
+    from hpc_operator.perception import config
+    from hpc_sim_pilot.planner import HearthPilotPlanner
+    from hpc_sim_pilot.training_service import HearthPilotTrainingService
 
     svc = HearthPilotTrainingService(project_root=tmp_path)
     # 1. Inference rules: deck-specific models match; multi-deck / full-pool models return None
@@ -1931,9 +1931,9 @@ def test_list_models_preserves_pilot_root_and_skips_redundant_cold_verify(tmp_pa
     """Real `list_models()` -> `activate_inference_model()` preserves `pilot_root` for deck sync
     and skips redundant cold `start_client` when re-applying an already-active checkpoint."""
     import json
-    from hshelm_operator.perception import config
-    from hshelm_sim_pilot.planner import HearthPilotPlanner
-    from hshelm_sim_pilot.training_service import HearthPilotTrainingService
+    from hpc_operator.perception import config
+    from hpc_sim_pilot.planner import HearthPilotPlanner
+    from hpc_sim_pilot.training_service import HearthPilotTrainingService
 
     fork_dir = tmp_path / "HSTF 主厨德 训练版"
     (fork_dir / "exp" / "bin" / "Release" / "net10.0").mkdir(parents=True, exist_ok=True)
@@ -1982,7 +1982,7 @@ def test_list_models_preserves_pilot_root_and_skips_redundant_cold_verify(tmp_pa
 
 def test_sync_decks_log_auto_follows_cross_class_queued_deck(tmp_path: Path):
     """When UI strategy is left on Warrior but Hearthstone queues Chef Druid, live Decks.log auto-follows."""
-    from hshelm_sim_pilot.planner import (
+    from hpc_sim_pilot.planner import (
         HearthPilotPlanner,
         deckstring_card_counts,
         list_strategy_deck_codes,

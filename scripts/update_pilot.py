@@ -31,13 +31,13 @@ from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parent
-for _pkg in ("hshelm-protocol", "hshelm-operator", "hshelm-strategies", "hshelm-sim-pilot"):
+for _pkg in ("hpc-protocol", "hpc-operator", "hpc-strategies", "hpc-sim-pilot"):
     _src = str(REPO_ROOT / "packages" / _pkg / "src")
     if _src not in sys.path:
         sys.path.insert(0, _src)
 
-from hshelm_operator.perception import config  # noqa: E402
-from hshelm_sim_pilot.planner import (  # noqa: E402
+from hpc_operator.perception import config  # noqa: E402
+from hpc_sim_pilot.planner import (  # noqa: E402
     list_checkpoints,
     probe_hearthpilot_environment,
     resolve_hearthpilot_paths,

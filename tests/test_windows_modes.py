@@ -2,15 +2,15 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from engine import automation, resident, settings, state, system
-from hshelm_operator.actuator import click_driver as click
-from hshelm_operator.actuator import fsm_action as fsm
-from hshelm_operator.actuator.fsm_runtime import ocr_probes
-from hshelm_operator.perception import config, log_state
-from hshelm_operator.viewport import display_mapping, hs_window, screen_regions
-from hshelm_strategies.hsbox.box_api import health, launcher
-from hshelm_strategies.hsbox.box_api.devtools import is_box_page
-from hshelm_strategies.hsbox.box_api.dom_capture import DomOnlyCapture
-from hshelm_strategies.hsbox.box_api.reader import BoxApiRecommendationReader
+from hpc_operator.actuator import click_driver as click
+from hpc_operator.actuator import fsm_action as fsm
+from hpc_operator.actuator.fsm_runtime import ocr_probes
+from hpc_operator.perception import config, log_state
+from hpc_operator.viewport import display_mapping, hs_window, screen_regions
+from hpc_strategies.hsbox.box_api import health, launcher
+from hpc_strategies.hsbox.box_api.devtools import is_box_page
+from hpc_strategies.hsbox.box_api.dom_capture import DomOnlyCapture
+from hpc_strategies.hsbox.box_api.reader import BoxApiRecommendationReader
 
 
 def test_status_hearthstone_client_size_ignores_unavailable_geometry(monkeypatch):
@@ -432,7 +432,7 @@ def test_cold_paddle_ocr_not_triggered_during_windows_hearthpilot_turn_wait(monk
 
 def test_hearthpilot_planner_warmup_async_runs_once_and_recovers(tmp_path, monkeypatch):
     import threading
-    from hshelm_sim_pilot.planner import HearthPilotPlanner
+    from hpc_sim_pilot.planner import HearthPilotPlanner
 
     done = threading.Event()
     calls = []

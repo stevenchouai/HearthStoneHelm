@@ -6,8 +6,8 @@ import base64
 from pathlib import Path
 from typing import Any, Optional
 
-from hshelm_operator.perception.config import save_strategy_setting
-from hshelm_operator.runtime import sdk_host
+from hpc_operator.perception.config import save_strategy_setting
+from hpc_operator.runtime import sdk_host
 
 
 def api_plugins_overview() -> dict[str, Any]:
@@ -18,7 +18,7 @@ def api_plugins_mount_dir(body: Optional[dict[str, Any]] = None) -> tuple[dict[s
     body = body or {}
     dir_path = str(body.get("path") or "").strip()
     if not dir_path:
-        return {"ok": False, "error": "请提供包含 hshelm.toml 的策略目录路径"}, 400
+        return {"ok": False, "error": "请提供包含 hpc.toml 的策略目录路径"}, 400
     try:
         rec = sdk_host.get_plugin_registry().mount_local_dir(dir_path)
         if body.get("activate"):

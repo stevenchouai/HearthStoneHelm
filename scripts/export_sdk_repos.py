@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export `packages/hshelm-*` into standalone local Git repositories for RFC M5 GitHub Org split.
+"""Export `packages/hpc-*` into standalone local Git repositories for RFC M5 GitHub Org split.
 
 Does NOT touch any GitHub remotes or push anything — strictly prepares clean
 local Git repositories from the verified monorepo packages when ready to publish.
@@ -14,11 +14,11 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = (
-    "hshelm-protocol",
-    "hshelm-operator",
-    "hshelm-strategies",
-    "hshelm-sim-pilot",
-    "hshelm-strategy-template",
+    "hpc-protocol",
+    "hpc-operator",
+    "hpc-strategies",
+    "hpc-sim-pilot",
+    "hpc-strategy-template",
 )
 IGNORE = shutil.ignore_patterns(
     "__pycache__",

@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from hshelm_operator.core.domain.recommendation import ActionKind
-from hshelm_sim_pilot.planner import HearthPilotPlanner
+from hpc_operator.core.domain.recommendation import ActionKind
+from hpc_sim_pilot.planner import HearthPilotPlanner
 
 
 @pytest.mark.parametrize(

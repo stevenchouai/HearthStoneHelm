@@ -270,7 +270,7 @@ def find_uv_binary(env: Optional[dict[str, str]] = None) -> Optional[str]:
 
 
 def find_venv_python(project_root: Path) -> Optional[Path]:
-    if os.getenv("HSHELM_RUNTIME"):
+    if os.getenv("HPC_RUNTIME"):
         return Path(sys.executable)
     candidates = (
         [
@@ -290,7 +290,7 @@ def find_venv_python(project_root: Path) -> Optional[Path]:
 
 
 def find_dotnet_binary(env: Optional[dict[str, str]] = None) -> Optional[str]:
-    if runtime := os.getenv("HSHELM_RUNTIME"):
+    if runtime := os.getenv("HPC_RUNTIME"):
         binary = Path(runtime) / "dotnet" / ("dotnet.exe" if IS_WIN else "dotnet")
         return str(binary) if binary.is_file() else None
     home = Path.home()
@@ -322,8 +322,8 @@ def _parse_semver_tuple(ver_text: str) -> tuple[int, int, int]:
 
 
 def _pilot_root(project_root: Path) -> Path:
-    """Return the HearthPilot directory, preferring nested vendor path inside hshelm-sim-pilot."""
-    vendor = project_root / "packages" / "hshelm-sim-pilot" / "vendor" / "HearthPilot"
+    """Return the HearthPilot directory, preferring nested vendor path inside hpc-sim-pilot."""
+    vendor = project_root / "packages" / "hpc-sim-pilot" / "vendor" / "HearthPilot"
     if vendor.is_dir():
         return vendor
     upper = project_root / "HearthPilot"
@@ -555,7 +555,7 @@ def probe_environment(project_root: Optional[Path] = None) -> dict[str, Any]:
     root = Path(project_root or _default_repo_root()).resolve()
     env = _augmented_env()
 
-    runtime = os.getenv("HSHELM_RUNTIME")
+    runtime = os.getenv("HPC_RUNTIME")
     uv_bin = None if runtime else find_uv_binary(env)
     uv_detail = "未安装（一键下载时自动安装 uv）"
     if uv_bin:
@@ -964,7 +964,7 @@ def install_windows_cuda_torch(
     if not gpu_info["available"]:
         return False
 
-    if os.getenv("HSHELM_RUNTIME"):
+    if os.getenv("HPC_RUNTIME"):
         from cuda_runtime import install
         return install(project_root, _stream_command, emit, mirror=mirror_cfg.get("key", "tuna"), progress=progress)
 
@@ -1069,7 +1069,7 @@ def _install_dotnet10_if_needed(
             "https://builds.dotnet.microsoft.com/dotnet/scripts/v1/dotnet-install.ps1",
             "https://dot.net/v1/dotnet-install.ps1",
         ]
-        script_path = Path(tempfile.gettempdir()) / "hshelm-dotnet-install.ps1"
+        script_path = Path(tempfile.gettempdir()) / "hpc-dotnet-install.ps1"
         downloaded = False
         for url in script_urls:
             try:
@@ -1113,7 +1113,7 @@ def _install_dotnet10_if_needed(
             "https://builds.dotnet.microsoft.com/dotnet/scripts/v1/dotnet-install.sh",
             "https://dot.net/v1/dotnet-install.sh",
         ]
-        script_path = Path(tempfile.gettempdir()) / "hshelm-dotnet-install.sh"
+        script_path = Path(tempfile.gettempdir()) / "hpc-dotnet-install.sh"
         downloaded = False
         for url in script_urls:
             try:
@@ -1333,7 +1333,7 @@ def run_bootstrap_install(
     emit: Optional[Callable[[str], None]] = None,
 ) -> dict[str, Any]:
     root = Path(project_root or _default_repo_root()).resolve()
-    if os.getenv("HSHELM_RUNTIME"):
+    if os.getenv("HPC_RUNTIME"):
         raise RuntimeError("内置运行环境禁止在线同步")
     mirror_key = normalize_mirror(mirror)
     mirror_cfg = MIRROR_SOURCES[mirror_key]

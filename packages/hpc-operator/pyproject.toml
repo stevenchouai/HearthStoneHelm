@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hpc-operator"
+version = "0.2.0"
+description = "Cross-platform GPL-3.0 Power.log state-machine parser, viewport utilities, telemetry, and external policy plugin runners (ported from hslegend-arriver for study and offline replay)"
+readme = "README.md"
+license = { text = "GPL-3.0-only" }
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "hpc-protocol",
+    "click>=8.1",
+    "numpy>=2.0",
+    "Pillow>=10.0",
+    "psutil>=6.0",
+    "pynput>=1.7",
+    "Requests>=2.31",
+    "scikit-image>=0.24",
+    "mss>=10.0; sys_platform == 'darwin'",
+    "pyobjc-core>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
+    "pywin32>=308; sys_platform == 'win32'",
+    "keyboard>=0.13.5; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+hpc = "hpc_operator.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+hpc_operator = ["assets/*", "assets/ui_templates/*"]

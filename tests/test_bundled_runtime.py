@@ -5,7 +5,7 @@ import sys
 import pytest
 
 import env_bootstrap as bootstrap
-from hshelm_sim_pilot import planner, sim_env, training_service
+from hpc_sim_pilot import planner, sim_env, training_service
 
 
 def test_probe_does_not_require_development_tools(tmp_path, monkeypatch):
@@ -15,7 +15,7 @@ def test_probe_does_not_require_development_tools(tmp_path, monkeypatch):
 
 
 def test_packaged_training_and_probe_ignore_old_venv(tmp_path, monkeypatch):
-    monkeypatch.setenv("HSHELM_RUNTIME", str(tmp_path / "runtime"))
+    monkeypatch.setenv("HPC_RUNTIME", str(tmp_path / "runtime"))
     old = tmp_path / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python3")
     old.parent.mkdir(parents=True)
     old.touch()
@@ -24,7 +24,7 @@ def test_packaged_training_and_probe_ignore_old_venv(tmp_path, monkeypatch):
 
 
 def test_packaged_worker_does_not_replace_explicit_fork(tmp_path, monkeypatch):
-    monkeypatch.setenv("HSHELM_RUNTIME", str(tmp_path))
+    monkeypatch.setenv("HPC_RUNTIME", str(tmp_path))
     monkeypatch.setattr(planner.config, "hearthpilot_settings", lambda: {})
     assert planner.resolve_hearthpilot_paths()["worker_dll"] == tmp_path / "experiment/Experiment.dll"
     fork = tmp_path / "fork"
@@ -33,10 +33,10 @@ def test_packaged_worker_does_not_replace_explicit_fork(tmp_path, monkeypatch):
 
 
 def test_bundled_sim_host_never_rebuilds(tmp_path, monkeypatch):
-    monkeypatch.setenv("HSHELM_RUNTIME", str(tmp_path))
+    monkeypatch.setenv("HPC_RUNTIME", str(tmp_path))
     monkeypatch.setattr(sim_env, "check_and_rebuild_dotnet_project", lambda **kw: pytest.fail("rebuild"))
     assert not sim_env.ensure_sim_host_built().rebuild_ok
-    dll = tmp_path / "simhost/HsHelmSimHost.dll"
+    dll = tmp_path / "simhost/HpcSimHost.dll"
     dll.parent.mkdir()
     dll.touch()
     assert sim_env.ensure_sim_host_built().rebuild_ok
@@ -44,7 +44,7 @@ def test_bundled_sim_host_never_rebuilds(tmp_path, monkeypatch):
 
 
 def test_packaged_runtime_refuses_online_bootstrap(tmp_path, monkeypatch):
-    monkeypatch.setenv("HSHELM_RUNTIME", str(tmp_path))
+    monkeypatch.setenv("HPC_RUNTIME", str(tmp_path))
     monkeypatch.setattr(bootstrap, "_install_uv_if_missing", lambda **kw: pytest.fail("download"))
     with pytest.raises(RuntimeError, match="内置"):
         bootstrap.run_bootstrap_install(project_root=tmp_path)
@@ -179,7 +179,7 @@ def test_windows_runtime_requires_complete_x64_vc_redist(tmp_path, monkeypatch):
 def test_bundled_engine_prefers_private_dotnet_over_old_config(tmp_path, monkeypatch):
     old = tmp_path / "dotnet-old"
     old.touch()
-    monkeypatch.setenv("HSHELM_RUNTIME", str(tmp_path))
+    monkeypatch.setenv("HPC_RUNTIME", str(tmp_path))
     monkeypatch.setattr(planner.config, "hearthpilot_settings", lambda: {"dotnet_bin": str(old)})
     exe = "dotnet.exe" if os.name == "nt" else "dotnet"
     bundled = tmp_path / "dotnet" / exe
@@ -189,7 +189,7 @@ def test_bundled_engine_prefers_private_dotnet_over_old_config(tmp_path, monkeyp
 
 
 def test_custom_source_build_uses_external_sdk(tmp_path, monkeypatch):
-    from hshelm_sim_pilot import custom_pilot
+    from hpc_sim_pilot import custom_pilot
     from subprocess import CompletedProcess
 
     runtime = tmp_path / "runtime"
@@ -199,7 +199,7 @@ def test_custom_source_build_uses_external_sdk(tmp_path, monkeypatch):
     for folder in (bundled, sdk):
         folder.mkdir(parents=True)
         (folder / exe).touch(mode=0o755)
-    monkeypatch.setenv("HSHELM_RUNTIME", str(runtime))
+    monkeypatch.setenv("HPC_RUNTIME", str(runtime))
     monkeypatch.setenv("DOTNET_ROOT", str(bundled))
     monkeypatch.setenv("PATH", os.pathsep.join((str(bundled), str(sdk))))
     (tmp_path / "exp").mkdir()

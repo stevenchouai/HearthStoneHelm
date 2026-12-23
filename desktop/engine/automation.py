@@ -11,9 +11,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from hshelm_operator.perception import config as cfg_mod
-from hshelm_operator.perception import hs_logging
-from hshelm_operator.telemetry import battle_record
+from hpc_operator.perception import config as cfg_mod
+from hpc_operator.perception import hs_logging
+from hpc_operator.telemetry import battle_record
 
 from . import arena, resident, settings, state
 
@@ -49,8 +49,8 @@ def _advisor_worker(advisor) -> None:
 
 def api_advisor(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Read-only inference advisor session (never starts the FSM or input hooks)."""
-    from hshelm_operator.runtime import sdk_host
-    from hshelm_sim_pilot.advisor import ReadOnlyAdvisor
+    from hpc_operator.runtime import sdk_host
+    from hpc_sim_pilot.advisor import ReadOnlyAdvisor
 
     body = body or {}
     with state.CTRL.lock:
@@ -134,7 +134,7 @@ def _start_reserved_automation(reset_stats: bool) -> tuple[bool, str]:
     if state.CTRL.advisor is not None:
         return False, state.CLOSE_ADVISOR_ERROR
     if cfg_mod.uses_box_ai():
-        from hshelm_strategies.hsbox.box_api.health import box_queue_gate_error
+        from hpc_strategies.hsbox.box_api.health import box_queue_gate_error
 
         error = box_queue_gate_error(
             force=True,
@@ -145,7 +145,7 @@ def _start_reserved_automation(reset_stats: bool) -> tuple[bool, str]:
         if error:
             return False, error
     elif sys.platform == "win32":
-        from hshelm_sim_pilot.planner import probe_hearthpilot_environment
+        from hpc_sim_pilot.planner import probe_hearthpilot_environment
 
         if not probe_hearthpilot_environment().get("ready"):
             return False, "HearthPilot 推理引擎未就绪，请检查所选模型和引擎目录。"
@@ -159,7 +159,7 @@ def _start_reserved_automation(reset_stats: bool) -> tuple[bool, str]:
     log_root = (cfg.get("log_root") or "").strip()
     try:
         state.apply_constants(name, log_root)
-        from hshelm_operator.actuator import fsm_action as fsm
+        from hpc_operator.actuator import fsm_action as fsm
 
         state.CTRL.fsm = fsm
     except Exception as exc:
@@ -281,7 +281,7 @@ def _automation_worker(fsm) -> None:
             resident.recover_box_async(box_reason)
         state.flush_battle_blocks()
         try:
-            from hshelm_operator.core.bootstrap.logging_setup import get_runtime
+            from hpc_operator.core.bootstrap.logging_setup import get_runtime
 
             get_runtime(state.ROOT).end_session(reason="stopped", summary=summary)
         except Exception:
@@ -416,7 +416,7 @@ def api_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         resident.record_manual_stop("用户停止（本局结束后）" if mode == "after_game" else "用户停止 AI 实测")
         if resident.is_arm_running():
             try:
-                _be = sys.modules.get("hshelm_operator.actuator.battle_entry")
+                _be = sys.modules.get("hpc_operator.actuator.battle_entry")
                 if _be is not None:
                     _be.request_cancel()
             except Exception:
@@ -453,13 +453,13 @@ def api_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     # 使用 sys.modules.get 避免在后台线程导入 torch / paddleocr 持有 Python 全局
     # import lock 时阻塞「立即停止」指令（实测曾卡死 7s+ 导致前端超时强制重启后端）。
     try:
-        _cd = sys.modules.get("hshelm_operator.actuator.click_driver")
+        _cd = sys.modules.get("hpc_operator.actuator.click_driver")
         if _cd is not None:
             _cd.request_cancel()
     except Exception:
         pass
     try:
-        _be = sys.modules.get("hshelm_operator.actuator.battle_entry")
+        _be = sys.modules.get("hpc_operator.actuator.battle_entry")
         if _be is not None:
             _be.request_cancel()
     except Exception:
@@ -473,7 +473,7 @@ def api_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
 
 
 def api_cancel(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    _be = sys.modules.get("hshelm_operator.actuator.battle_entry")
+    _be = sys.modules.get("hpc_operator.actuator.battle_entry")
 
     cancelled: list[str] = []
     notes: list[str] = []
@@ -515,7 +515,7 @@ def api_cancel(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             state.CTRL.phase = "idle"
             state.CTRL.stopped_by = "user_cancel"
             try:
-                _cd = sys.modules.get("hshelm_operator.actuator.click_driver")
+                _cd = sys.modules.get("hpc_operator.actuator.click_driver")
                 if _cd is not None:
                     _cd.request_cancel()
             except Exception:
@@ -542,7 +542,7 @@ def register_hotkey() -> None:
     try:
         remove_hotkey()
         if sys.platform == "darwin":
-            from hshelm_operator.core.adapters.platform.macos import register_global_hotkey
+            from hpc_operator.core.adapters.platform.macos import register_global_hotkey
 
             _HOTKEY_HANDLES.append(register_global_hotkey("ctrl+q", on_ctrl_q))
             state.CTRL.hotkey_registered = True
@@ -565,7 +565,7 @@ def register_hotkey() -> None:
 def remove_hotkey() -> None:
     try:
         if sys.platform == "darwin":
-            from hshelm_operator.core.adapters.platform.macos import unregister_global_hotkey
+            from hpc_operator.core.adapters.platform.macos import unregister_global_hotkey
 
             while _HOTKEY_HANDLES:
                 unregister_global_hotkey(_HOTKEY_HANDLES.pop())
@@ -595,14 +595,14 @@ def on_ctrl_q() -> None:
 
 # ---------------------------------------------------------------- Manual Actions & Hearthstone Restart
 def launch_hearthstone_via_battlenet():
-    from hshelm_operator.actuator import click_driver
+    from hpc_operator.actuator import click_driver
 
     return click_driver.enter_HS()
 
 
 def hearthstone_window_ready() -> bool:
     try:
-        from hshelm_operator.viewport import get_screen
+        from hpc_operator.viewport import get_screen
 
         return bool(get_screen.test_hs_available())
     except Exception:
@@ -611,7 +611,7 @@ def hearthstone_window_ready() -> bool:
 
 def battlenet_window_ready() -> bool:
     try:
-        from hshelm_operator.viewport import get_screen
+        from hpc_operator.viewport import get_screen
 
         return bool(get_screen.get_battlenet_hwnd())
     except Exception:
@@ -620,7 +620,7 @@ def battlenet_window_ready() -> bool:
 
 def focus_hearthstone_if_present() -> bool:
     try:
-        from hshelm_operator.viewport import get_screen
+        from hpc_operator.viewport import get_screen
 
         return bool(get_screen.focus_hearthstone_if_present())
     except Exception:
@@ -632,7 +632,7 @@ def manual_input_busy() -> bool:
 
 
 def mode_click_inner(mode: str) -> dict[str, Any]:
-    from hshelm_operator.actuator import click_driver
+    from hpc_operator.actuator import click_driver
 
     if state.CTRL.advisor is not None:
         return {"ok": False, "error": state.CLOSE_ADVISOR_ERROR}
@@ -662,7 +662,7 @@ def api_concede_now(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     with state.ENTER_LOCK:
         if state.ENTER_STATE["running"]:
             return {"ok": False, "error": "「进入对战」正在执行，请等结束后再操作。"}
-    from hshelm_operator.actuator import click_driver
+    from hpc_operator.actuator import click_driver
 
     with state.CTRL.lock:
         if arena.is_arena_busy():
@@ -690,7 +690,7 @@ def api_enter_battle_status() -> dict[str, Any]:
 
 
 def api_enter_battle(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    from hshelm_operator.actuator import battle_entry
+    from hpc_operator.actuator import battle_entry
 
     body = body or {}
     guard = resident.busy_reason()
@@ -781,12 +781,12 @@ def api_enter_battle(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
 
 
 def restart_hearthstone_steps(should_abort=None) -> bool:
-    from hshelm_operator.guardian import hs_restart
+    from hpc_operator.guardian import hs_restart
 
     if should_abort is None:
         def should_abort():
             try:
-                from hshelm_operator.actuator import battle_entry
+                from hpc_operator.actuator import battle_entry
 
                 return bool(battle_entry.is_cancelled())
             except Exception:
@@ -858,7 +858,7 @@ def restart_hearthstone_steps(should_abort=None) -> bool:
 
 
 def _restart_wait_main_menu() -> bool:
-    from hshelm_operator.actuator import battle_entry
+    from hpc_operator.actuator import battle_entry
 
     state.restart_stage("wait_main_menu")
     state.log("SYS", "炉石进程已拉起，等待回到主界面（「传统对战」可点）……")
@@ -914,7 +914,7 @@ def api_restart_hearthstone(body: Optional[dict[str, Any]] = None) -> dict[str, 
         return {"ok": False, "error": '重启炉石会结束炉石进程并清空其日志目录，请显式确认：{"confirm": true}'}
     cfg = state.load_config()
     try:
-        from hshelm_operator.guardian import hs_restart
+        from hpc_operator.guardian import hs_restart
 
         info = hs_restart.resolve_paths((cfg.get("log_root") or "").strip())
     except Exception as exc:
@@ -927,7 +927,7 @@ def api_restart_hearthstone(body: Optional[dict[str, Any]] = None) -> dict[str, 
         if state.RESTART_STATE["running"]:
             return {"ok": False, "error": "上一次重启炉石还没结束，请稍候。"}
         state.restart_begin("manual")
-    from hshelm_operator.actuator import battle_entry
+    from hpc_operator.actuator import battle_entry
 
     battle_entry.clear_cancel()
 
@@ -969,7 +969,7 @@ def _stage_label(ls) -> str:
 def stage_monitor_loop() -> None:
     global _current_stage
     try:
-        from hshelm_operator.perception.log_state import LogState, log_iter_func, update_state
+        from hpc_operator.perception.log_state import LogState, log_iter_func, update_state
     except Exception as exc:
         state.log("WARN", f"阶段监测初始化失败：{exc}")
         return
@@ -1013,7 +1013,7 @@ def hearthstone_foreground_guard() -> None:
     except Exception:
         pass
     try:
-        from hshelm_operator.viewport import get_screen
+        from hpc_operator.viewport import get_screen
     except Exception as exc:
         state.log("WARN", f"炉石前台守护不可用：{exc}")
         return

@@ -9,13 +9,13 @@ from unittest import mock
 
 from PIL import Image
 
-from hshelm_operator.viewport import display_mapping
-from hshelm_operator.viewport.display_mapping import (
+from hpc_operator.viewport import display_mapping
+from hpc_operator.viewport.display_mapping import (
     DisplayMapping,
     clamp_to_desktop,
     monitor_bounds_for_window,
 )
-from hshelm_operator.viewport.screen_regions import (
+from hpc_operator.viewport.screen_regions import (
     draw_region_boxes,
     draw_state_probe_points,
 )
@@ -92,7 +92,7 @@ class MultiMonitorCaptureTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows-only Win32 layered overlay")
     def test_paint_layer_on_secondary_monitor_draws_boxes(self) -> None:
-        from hshelm_operator.viewport.region_overlay import paint_layer
+        from hpc_operator.viewport.region_overlay import paint_layer
 
         mapping = DisplayMapping(
             hwnd=12345,
@@ -120,7 +120,7 @@ class MultiMonitorCaptureTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows-only Win32 ROI calibration")
     def test_calibration_session_negative_x_hit_test_and_drag(self) -> None:
-        from hshelm_operator.viewport.calibrate_roi import CalibrationSession
+        from hpc_operator.viewport.calibrate_roi import CalibrationSession
 
         mapping = DisplayMapping(
             hwnd=12345,

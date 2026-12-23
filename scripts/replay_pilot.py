@@ -27,17 +27,17 @@ from typing import Any
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parent
-for _pkg in ("hshelm-protocol", "hshelm-operator", "hshelm-strategies", "hshelm-sim-pilot"):
+for _pkg in ("hpc-protocol", "hpc-operator", "hpc-strategies", "hpc-sim-pilot"):
     _src = str(REPO_ROOT / "packages" / _pkg / "src")
     if _src not in sys.path:
         sys.path.insert(0, _src)
 
-from hshelm_operator.core.operation_api import OperationLayer  # noqa: E402
-from hshelm_operator.perception import log_op  # noqa: E402
-from hshelm_operator.perception import log_state as log_state_mod  # noqa: E402
-from hshelm_operator.perception.log_state import LogState  # noqa: E402
-from hshelm_operator.perception.strategy import StrategyState  # noqa: E402
-from hshelm_sim_pilot.planner import HearthPilotPlanner  # noqa: E402
+from hpc_operator.core.operation_api import OperationLayer  # noqa: E402
+from hpc_operator.perception import log_op  # noqa: E402
+from hpc_operator.perception import log_state as log_state_mod  # noqa: E402
+from hpc_operator.perception.log_state import LogState  # noqa: E402
+from hpc_operator.perception.strategy import StrategyState  # noqa: E402
+from hpc_sim_pilot.planner import HearthPilotPlanner  # noqa: E402
 
 
 class RecordingClickStub:

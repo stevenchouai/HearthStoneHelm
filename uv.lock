@@ -8,11 +8,11 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "hearthstonehelm",
-    "hshelm-operator",
-    "hshelm-protocol",
-    "hshelm-sim-pilot",
-    "hshelm-strategies",
+    "hearthpilot-client",
+    "hpc-operator",
+    "hpc-protocol",
+    "hpc-sim-pilot",
+    "hpc-strategies",
 ]
 
 [[package]]
@@ -304,15 +304,15 @@ wheels = [
 ]
 
 [[package]]
-name = "hearthstonehelm"
+name = "hearthpilot-client"
 version = "2026.12.19"
 source = { virtual = "." }
 dependencies = [
     { name = "click" },
-    { name = "hshelm-operator" },
-    { name = "hshelm-protocol" },
-    { name = "hshelm-sim-pilot" },
-    { name = "hshelm-strategies" },
+    { name = "hpc-operator" },
+    { name = "hpc-protocol" },
+    { name = "hpc-sim-pilot" },
+    { name = "hpc-strategies" },
     { name = "keyboard", marker = "sys_platform == 'win32'" },
     { name = "mss", marker = "sys_platform == 'darwin'" },
     { name = "numpy" },
@@ -347,10 +347,10 @@ pilot = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.1" },
-    { name = "hshelm-operator", editable = "packages/hshelm-operator" },
-    { name = "hshelm-protocol", editable = "packages/hshelm-protocol" },
-    { name = "hshelm-sim-pilot", editable = "packages/hshelm-sim-pilot" },
-    { name = "hshelm-strategies", editable = "packages/hshelm-strategies" },
+    { name = "hpc-operator", editable = "packages/hpc-operator" },
+    { name = "hpc-protocol", editable = "packages/hpc-protocol" },
+    { name = "hpc-sim-pilot", editable = "packages/hpc-sim-pilot" },
+    { name = "hpc-strategies", editable = "packages/hpc-strategies" },
     { name = "keyboard", marker = "sys_platform == 'win32'", specifier = ">=0.13.5" },
     { name = "mss", marker = "sys_platform == 'darwin'", specifier = ">=10.0" },
     { name = "numpy", specifier = ">=2.0" },
@@ -379,12 +379,12 @@ dev = [{ name = "pytest", specifier = ">=8.0" }]
 pilot = [{ name = "torch", marker = "sys_platform == 'win32'", specifier = ">=2.3" }]
 
 [[package]]
-name = "hshelm-operator"
+name = "hpc-operator"
 version = "0.2.0"
-source = { editable = "packages/hshelm-operator" }
+source = { editable = "packages/hpc-operator" }
 dependencies = [
     { name = "click" },
-    { name = "hshelm-protocol" },
+    { name = "hpc-protocol" },
     { name = "keyboard", marker = "sys_platform == 'win32'" },
     { name = "mss", marker = "sys_platform == 'darwin'" },
     { name = "numpy" },
@@ -407,7 +407,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.1" },
-    { name = "hshelm-protocol", editable = "packages/hshelm-protocol" },
+    { name = "hpc-protocol", editable = "packages/hpc-protocol" },
     { name = "keyboard", marker = "sys_platform == 'win32'", specifier = ">=0.13.5" },
     { name = "mss", marker = "sys_platform == 'darwin'", specifier = ">=10.0" },
     { name = "numpy", specifier = ">=2.0" },
@@ -425,9 +425,9 @@ requires-dist = [
 provides-extras = ["dev"]
 
 [[package]]
-name = "hshelm-protocol"
+name = "hpc-protocol"
 version = "0.2.0"
-source = { editable = "packages/hshelm-protocol" }
+source = { editable = "packages/hpc-protocol" }
 
 [package.optional-dependencies]
 dev = [
@@ -447,11 +447,11 @@ requires-dist = [
 provides-extras = ["zstd", "dev"]
 
 [[package]]
-name = "hshelm-sim-pilot"
+name = "hpc-sim-pilot"
 version = "0.2.0"
-source = { editable = "packages/hshelm-sim-pilot" }
+source = { editable = "packages/hpc-sim-pilot" }
 dependencies = [
-    { name = "hshelm-protocol" },
+    { name = "hpc-protocol" },
     { name = "numpy" },
 ]
 
@@ -465,7 +465,7 @@ torch = [
 
 [package.metadata]
 requires-dist = [
-    { name = "hshelm-protocol", editable = "packages/hshelm-protocol" },
+    { name = "hpc-protocol", editable = "packages/hpc-protocol" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "torch", marker = "extra == 'torch'", specifier = ">=2.3" },
@@ -473,11 +473,11 @@ requires-dist = [
 provides-extras = ["torch", "dev"]
 
 [[package]]
-name = "hshelm-strategies"
+name = "hpc-strategies"
 version = "0.2.0"
-source = { editable = "packages/hshelm-strategies" }
+source = { editable = "packages/hpc-strategies" }
 dependencies = [
-    { name = "hshelm-protocol" },
+    { name = "hpc-protocol" },
     { name = "psutil" },
 ]
 
@@ -488,7 +488,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "hshelm-protocol", editable = "packages/hshelm-protocol" },
+    { name = "hpc-protocol", editable = "packages/hpc-protocol" },
     { name = "psutil", specifier = ">=6.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
 ]

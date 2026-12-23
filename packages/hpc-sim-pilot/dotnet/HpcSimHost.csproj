@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <HearthPilotDir Condition="'$(HearthPilotDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../vendor/HearthPilot'))</HearthPilotDir>
+    <FasterStone Condition="'$(FasterStone)' == ''">$(HearthPilotDir)/fasterstone</FasterStone>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);ENGINE_SOURCE</DefineConstants>
+    <StartupObject>HpcSimHostProgram</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(FasterStone)/engine/SabberStoneCore/SabberStoneCore.csproj" />
+    <ProjectReference Include="$(FasterStone)/sim/HsSim/HsSim.csproj" Aliases="simulator" />
+    <Compile Include="$(FasterStone)/plugin/LocalDecks.cs;$(FasterStone)/plugin/LocalDeckCards.cs;$(FasterStone)/plugin/LocalCardCatalog.cs" />
+    <Compile Include="$(FasterStone)/plugin/DeckCodeText.cs" />
+    <Compile Include="$(HearthPilotDir)/exp/ExperimentMeta.cs;$(HearthPilotDir)/exp/ImportedDeck.cs" />
+  </ItemGroup>
+  <Target Name="CheckHearthPilotFasterStone" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(FasterStone)/sim/HsSim/Simulation.cs')" Text="Pass -p:HearthPilotDir=ABSOLUTE_PATH pointing to HearthPilot checkout." />
+  </Target>
+</Project>

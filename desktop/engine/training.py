@@ -13,7 +13,7 @@ from . import state
 
 
 def get_training_svc():
-    from hshelm_sim_pilot.training_service import get_training_service
+    from hpc_sim_pilot.training_service import get_training_service
 
     return get_training_service(project_root=state.REPO_ROOT, log_sink=state.log)
 
@@ -116,7 +116,7 @@ def api_training_plan(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
 
 
 def api_training_deck_validate(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    from hshelm_sim_pilot.deck_utils import validate_decks
+    from hpc_sim_pilot.deck_utils import validate_decks
 
     body = body or {}
     return validate_decks(
@@ -127,7 +127,7 @@ def api_training_deck_validate(body: Optional[dict[str, Any]] = None) -> dict[st
 
 
 def api_training_deck_preview(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    from hshelm_sim_pilot.deck_utils import preview_builtin_or_custom_deck
+    from hpc_sim_pilot.deck_utils import preview_builtin_or_custom_deck
 
     body = body or {}
     try:

@@ -21,7 +21,7 @@ function shouldDisableHardwareAcceleration({ argv = [], env = {}, prefs = null }
   if (args.includes('--disable-gpu') || args.includes('--software-render')) {
     return true;
   }
-  if (String(env.HEARTHSTONEHELM_DISABLE_GPU || '').trim() === '1') {
+  if (String(env.HEARTHPILOT_CLIENT_DISABLE_GPU || '').trim() === '1') {
     return true;
   }
   return Boolean(prefs && prefs.disableHardwareAcceleration === true);

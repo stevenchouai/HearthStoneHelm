@@ -250,7 +250,7 @@ def check_upstreams(
             "up_to_date": bool(remote_head and remote_head == pinned),
         }
         if remote_head and remote_head != pinned:
-            with tempfile.TemporaryDirectory(prefix="hshelm-arriver-check-") as td:
+            with tempfile.TemporaryDirectory(prefix="hpc-arriver-check-") as td:
                 bare = Path(td) / "upstream.git"
                 _clone_upstream_bare(repo_url, bare)
                 cnt = _run(["git", "rev-list", "--count", f"{pinned}..{remote_head}"], cwd=bare)
@@ -320,7 +320,7 @@ def sync_arriver(
         "skipped_ignored": [],
     }
 
-    with tempfile.TemporaryDirectory(prefix="hshelm-arriver-sync-") as td:
+    with tempfile.TemporaryDirectory(prefix="hpc-arriver-sync-") as td:
         td_path = Path(td)
         bare = td_path / "upstream.git"
         _clone_upstream_bare(repo_url, bare)
@@ -477,14 +477,14 @@ def sync_pilot(
             if build_proc.returncode != 0:
                 raise RuntimeError(f"dotnet build failed: {build_proc.stderr.strip()}")
             rebuilt = True
-        sim_csproj = repo_root / "packages" / "hshelm-sim-pilot" / "dotnet" / "HsHelmSimHost.csproj"
+        sim_csproj = repo_root / "packages" / "hpc-sim-pilot" / "dotnet" / "HpcSimHost.csproj"
         if Path(dotnet).is_file() and sim_csproj.is_file():
             sim_proc = _run(
                 [dotnet, "build", str(sim_csproj), "-c", "Release", f"-p:HearthPilotDir={pilot_dir}"],
                 cwd=sim_csproj.parent,
             )
             if sim_proc.returncode != 0:
-                raise RuntimeError(f"HsHelmSimHost dotnet build failed: {sim_proc.stderr.strip()}")
+                raise RuntimeError(f"HpcSimHost dotnet build failed: {sim_proc.stderr.strip()}")
             rebuilt_sim_host = True
 
     return {
@@ -517,7 +517,7 @@ def arriver_diff(repo_root: Path, *, repo_url_override: str | None = None) -> di
     added: list[str] = []
     identical: int = 0
 
-    with tempfile.TemporaryDirectory(prefix="hshelm-arriver-diff-") as td:
+    with tempfile.TemporaryDirectory(prefix="hpc-arriver-diff-") as td:
         bare = Path(td) / "upstream.git"
         _clone_upstream_bare(repo_url, bare)
         tree_proc = _run(["git", "ls-tree", "-r", "--name-only", base_sha], cwd=bare, check=True)

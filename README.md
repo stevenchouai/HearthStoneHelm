@@ -24,7 +24,7 @@
 > **重要声明 · 项目定位、代码溯源与免责声明 / Legal & Research Notice（请务必阅读）**
 >
 > 1. **纯技术学习目的**：本项目由作者纯粹出于学习 **人工智能（AI）、机器学习（PyTorch 深度学习 / 强化学习与神经搜索）、Python 工程化，以及 Electron 跨平台桌面应用开发技术** 的个人兴趣而构建，仅用于技术学习与开源研究交流。
-> 2. **操作层代码溯源（重点标注）**：作者本人的学习与代码实践聚焦在离线模拟器封装（`hshelm-sim-pilot`）、本地模型训练与同种子配对评测工作台、便携计算图导出（`.pt2`）、MIT 开放策略研究协议（`hshelm-protocol`）以及 Electron 无端口桌面框架。**仓库中的操作层与交互适配代码（`packages/hshelm-operator/` 及相关外部适配器模块）完全基于前人开源项目 [`hslegend-arriver`](https://gitee.com/donaldyip/hslegend-arriver)、`HSArriver-Moyu` 与 `AutoHS` 搬运整合，作者本人未自行生产或原创任何游戏操作层代码**，仅保留用于架构学习、只读日志状态机解析与离线回放验证（`scripts/replay_pilot.py`）。
+> 2. **操作层代码溯源（重点标注）**：作者本人的学习与代码实践聚焦在离线模拟器封装（`hpc-sim-pilot`）、本地模型训练与同种子配对评测工作台、便携计算图导出（`.pt2`）、MIT 开放策略研究协议（`hpc-protocol`）以及 Electron 无端口桌面框架。**仓库中的操作层与交互适配代码（`packages/hpc-operator/` 及相关外部适配器模块）完全基于前人开源项目 [`hslegend-arriver`](https://gitee.com/donaldyip/hslegend-arriver)、`HSArriver-Moyu` 与 `AutoHS` 搬运整合，作者本人未自行生产或原创任何游戏操作层代码**，仅保留用于架构学习、只读日志状态机解析与离线回放验证（`scripts/replay_pilot.py`）。
 > 3. **永久免费 · 绝不接受任何金钱、付费或赞赏（重点标注）**：本项目永久完全免费开源，**作者不接受任何形式的金钱、付费定制、赞赏/打赏、赞助、付费交流群或商业合作**。任何以本项目名义收费、售卖或提供代练服务的渠道均与作者无关，属假冒行为，请谨防受骗。
 > 4. **严禁违规与商业用途**：本项目不修改、不注入、不破解任何客户端内存或网络协议。**严禁将本项目用于任何商业用途、收费服务、工作室批量运行，或任何违反《炉石传说》及暴雪战网 / 网易用户协议（EULA）与第三方软件许可条款的行为。** 本项目不鼓励、不支持、也不维护任何面向线上排位对局的违规使用方式。
 > 5. **风险自担与权利人联系**：使用者如违背本声明将代码用于非学习研究场景，须自行承担全部法律与账号风险，作者及贡献者不承担任何直接或间接责任。如相关权利人认为本仓库任何内容存在不妥，请通过 GitHub Issues 联系，本人将在确认后第一时间配合修改或下架相关模块。如您不认同本声明，请立即停止下载、克隆、编译或阅读本项目，并删除本地副本。
@@ -41,7 +41,7 @@
 - **同种子镜像配对评测与统计检验**：严格隔离随机发牌种子，支持 52 套标准卡组池抽样评测与指定单卡组定向评测；训练前/后模型在相同随机种子下先后手镜像对弈（40–500 局），输出胜率净变化（`pp`）、McNemar `p` 值、先/后手分项指标与学习曲线，便于科学验证网络结构或超参数改动效果。
 - **模型工程化与零源码便携推理包（`.pt2`）**：内置 PyTorch 2 `torch.export` 导出与数值一致性校验工具（`scripts/export_portable_model.py`），支持将修改过 Python 网络层的实验模型导出为脱离源码的便携计算图（`.pt2`）；同时支持隔离导入社区 `HearthPilot` 实验分支（`.zip` / Git 仓库），保留内置官方基座互不覆盖。
 - **竞技场实验工作台（Arena 选牌统计模型与只读浮窗）**：参考 [`HdtArenaHelper`](https://github.com/dokson/HdtArenaHelper) 的加权评分思路，实现了基于公开统计数据（HSReplay）的 **Bayesian 胜率收缩、L2 岭回归参数拟合（`fit_ridge.py`）、法力曲线修正、协同加成与传说组合包（1+3）评分模型**；提供像素级对齐选牌槽位的跨平台只读选牌浮窗与 `Arena.log` 构筑进度/费用曲线实时同步，并在 Windows 端支持可选的外部适配器（网易炉石盒子 DOM）选牌与对局实验对照（内置旅店通票与金币安全闸门，严禁触碰符文石）。
-- **MIT 开放策略研究协议（`hshelm-protocol`）**：面向不熟悉 PyTorch 或 `.NET` 的算法学习者，提供轻量级模板仓 [`packages/hshelm-strategy-template`](packages/hshelm-strategy-template)（MIT 协议）。开发者可以用纯 Python 规则搜索、蒙特卡洛树搜索、强化学习或大模型 HTTP 接口实现 `StrategyProvider.decide(obs) -> DecisionTrace`，并直接接入 `eval_sim.py` 在真实离线模拟器中跑基准对抗评测。
+- **MIT 开放策略研究协议（`hpc-protocol`）**：面向不熟悉 PyTorch 或 `.NET` 的算法学习者，提供轻量级模板仓 [`packages/hpc-strategy-template`](packages/hpc-strategy-template)（MIT 协议）。开发者可以用纯 Python 规则搜索、蒙特卡洛树搜索、强化学习或大模型 HTTP 接口实现 `StrategyProvider.decide(obs) -> DecisionTrace`，并直接接入 `eval_sim.py` 在真实离线模拟器中跑基准对抗评测。
 - **跨平台桌面工程与无端口 IPC 架构**：展示 Electron 34 + React 18 + Ant Design 5 与 Python 3.12 / `.NET 10` 混合运行时集成的最佳实践——桌面壳与后端通过标准输入输出（stdio NDJSON JSON-RPC）通信，不监听任何本地网络端口；内建 `render-guard.cjs` 渲染进程崩溃诊断与软件渲染回退，以及基于 Python 内置 `sqlite3` 的原子并发配置持久化。
 - **只读日志解析与离线回放研究（搬运重构自上游 `hslegend-arriver`）**：保留并重构了源于社区开源项目的 `Power.log` / `Decks.log` 增量状态机解析器与只读辅助视图，可用于离线对局日志回放（`scripts/replay_pilot.py`）、复杂规则状态追踪研究（如发现、抉择、时间线重置 `RESET_GAME` 等事件解析）及跨平台视口几何学习。
 
@@ -102,13 +102,13 @@ pnpm --dir desktop start
 uv run python scripts/replay_pilot.py
 
 # 使用 MIT 策略模板在真实 FasterStone 离线模拟器中运行同种子配对评测
-uv run python packages/hshelm-strategy-template/eval_sim.py --deck1 打脸法 --deck2 艾雅贼 --seeds 10
+uv run python packages/hpc-strategy-template/eval_sim.py --deck1 打脸法 --deck2 艾雅贼 --seeds 10
 
 # 运行全套 Python 回归测试 + 前端/桌面端单测 + 前端构建校验
 make test
 
 # 运行本地环境与依赖诊断
-uv run python -m hshelm_operator.guardian.selfcheck
+uv run python -m hpc_operator.guardian.selfcheck
 ```
 
 ### 3. 本地模型训练与配对评测（桌面工作台）
@@ -125,7 +125,7 @@ uv run python -m hshelm_operator.guardian.selfcheck
 
 在桌面端 **「AI 实测台 → 竞技场」** 中可以开展竞技场选牌评分算法与跨平台浮窗几何实验：
 
-- **公开统计评分引擎（`hshelm_strategies.arena`）**：基于 HSReplay 当期竞技场公开接口与本地 24h 缓存，结合 Bayesian 胜率收缩、L2 岭回归校准（`fit_ridge.py`）、法力曲线修正、种族/机制协同与首抓传说组合包（1+3）均分进行综合排序；无网络时自动回退至本地 `cards.json` 启发式评分。
+- **公开统计评分引擎（`hpc_strategies.arena`）**：基于 HSReplay 当期竞技场公开接口与本地 24h 缓存，结合 Bayesian 胜率收缩、L2 岭回归校准（`fit_ridge.py`）、法力曲线修正、种族/机制协同与首抓传说组合包（1+3）均分进行综合排序；无网络时自动回退至本地 `cards.json` 启发式评分。
 - **跨平台只读选牌浮窗**：通过 `Arena.log` 增量解析实时同步已选套牌列表与费用曲线，在英雄三选一、首抓传说包与常规卡牌三选一界面渲染像素对齐的评分铭牌（不触碰鼠标，macOS 与 Windows 通用）。
 - **Windows 外部适配器对照实验**：在 Windows 端可选接入网易炉石盒子 DOM 通道读取选牌推荐与对局建议，验证选牌到对局阶段的完整状态机衔接，并配备默认关闭的旅店通票/金币安全闸门（绝不触碰符文石）。
 
@@ -133,7 +133,7 @@ uv run python -m hshelm_operator.guardian.selfcheck
 
 如果你想脱离 `HearthPilot` / PyTorch / `.NET`，单纯用 Python 规则算法、树搜索、强化学习服务或 LLM API 做卡牌博弈实验，可基于 MIT 协议的模板仓快速起步：
 
-1. 拷贝 [`packages/hshelm-strategy-template`](packages/hshelm-strategy-template)，编辑 `hshelm.toml` 与 `strategy.py` 中的 `StrategyProvider.decide(obs: GameObservation) -> DecisionTrace`：
+1. 拷贝 [`packages/hpc-strategy-template`](packages/hpc-strategy-template)，编辑 `hpc.toml` 与 `strategy.py` 中的 `StrategyProvider.decide(obs: GameObservation) -> DecisionTrace`：
    ```toml
    [strategy]
    id = "my.research-policy"
@@ -146,7 +146,7 @@ uv run python -m hshelm_operator.guardian.selfcheck
    ```
 2. 直接在离线模拟器中评测胜率与决策耗时：
    ```bash
-   uv run python packages/hshelm-strategy-template/eval_sim.py --deck1 打脸法 --deck2 艾雅贼 --seeds 10
+   uv run python packages/hpc-strategy-template/eval_sim.py --deck1 打脸法 --deck2 艾雅贼 --seeds 10
    ```
 3. 也可在桌面工作台 **「AI 实测台 → 切换引擎 → 管理外部策略」** 中以本地目录 / `.zip`（UTF-8 JSON-Lines 子进程隔离）或远程 HTTP 接口挂载，进行只读决策可视化与调试。
 
@@ -159,11 +159,11 @@ uv run python -m hshelm_operator.guardian.selfcheck
 系统自上而下分为职责清晰隔离的四层，各包具备明确的开源协议与上游来源边界：
 
 1. **桌面研究壳层与跨语言运行时（`desktop/` + `frontend/`）**：Electron 34 宿主 + React 18 / Ant Design 5 界面，通过无端口 stdio JSON-RPC 与 `desktop/engine/` 通信，内置渲染崩溃诊断（`render-guard.cjs`）与 SQLite 事务配置存储（运行时打包细节见 [CONTEXT.md](CONTEXT.md)）。
-2. **离线仿真与神经训练层（`packages/hshelm-sim-pilot/`）**：封装纯净上游 `vendor/HearthPilot` 子模块、`.NET 10` FasterStone 模拟宿主（`HsHelmSimHost`）、自博弈训练与配对评测服务、零源码便携 `.pt2` 模型导出器，以及自定义实验分支隔离管理。
-3. **开放研究协议与非神经策略示例（`packages/hshelm-protocol/` + `packages/hshelm-strategies/`）**：
-   - `hshelm-protocol`（MIT）：定义与具体模型解耦的 `GameObservation` / `GameAction` / `DecisionTrace` / `StrategyProvider` 数据契约与 `.jsonl.zst` 轨迹录制格式；
-   - `hshelm-strategies`（GPL-3.0）：提供纯 Python 启发式规则基准策略（`rule:tempo` / `rule:aggro` / `rule:control` / `rule:midrange`）、竞技场统计评分模块（`hshelm_strategies.arena`，含 Bayesian 收缩与 L2 岭回归拟合），以及迁移自上游开源项目 `hslegend-arriver` 的历史外部信息源适配代码（仅作工程结构与协议封装参考）。
-4. **日志状态机与操作适配层（`packages/hshelm-operator/`，搬运重构自上游 `hslegend-arriver` / `AutoHS`）**：零 PyTorch / 零 `.NET` 依赖，负责 `Power.log` / `Decks.log` / `Arena.log` 增量解析、卡牌元数据索引、标准化 `GameObservation` 转换、外部插件子进程桥接与跨平台窗口几何适配，主要支撑离线日志回放与只读决策分析研究。
+2. **离线仿真与神经训练层（`packages/hpc-sim-pilot/`）**：封装纯净上游 `vendor/HearthPilot` 子模块、`.NET 10` FasterStone 模拟宿主（`HpcSimHost`）、自博弈训练与配对评测服务、零源码便携 `.pt2` 模型导出器，以及自定义实验分支隔离管理。
+3. **开放研究协议与非神经策略示例（`packages/hpc-protocol/` + `packages/hpc-strategies/`）**：
+   - `hpc-protocol`（MIT）：定义与具体模型解耦的 `GameObservation` / `GameAction` / `DecisionTrace` / `StrategyProvider` 数据契约与 `.jsonl.zst` 轨迹录制格式；
+   - `hpc-strategies`（GPL-3.0）：提供纯 Python 启发式规则基准策略（`rule:tempo` / `rule:aggro` / `rule:control` / `rule:midrange`）、竞技场统计评分模块（`hpc_strategies.arena`，含 Bayesian 收缩与 L2 岭回归拟合），以及迁移自上游开源项目 `hslegend-arriver` 的历史外部信息源适配代码（仅作工程结构与协议封装参考）。
+4. **日志状态机与操作适配层（`packages/hpc-operator/`，搬运重构自上游 `hslegend-arriver` / `AutoHS`）**：零 PyTorch / 零 `.NET` 依赖，负责 `Power.log` / `Decks.log` / `Arena.log` 增量解析、卡牌元数据索引、标准化 `GameObservation` 转换、外部插件子进程桥接与跨平台窗口几何适配，主要支撑离线日志回放与只读决策分析研究。
 
 ---
 
@@ -201,13 +201,13 @@ HearthPilot-Client/
 │   └── tests/                         #   前端与 Electron 桥接层单元测试
 │
 ├── packages/                          # 5 个解耦工作区核心包（uv workspace）
-│   ├── hshelm-protocol/               #   [MIT] 开放策略协议与对局轨迹格式契约
-│   ├── hshelm-strategy-template/      #   [MIT] 第三方算法研究者的极简策略模板与离线评测脚本
-│   ├── hshelm-sim-pilot/              #   [AGPL-3.0] HearthPilot 桥接、.pt2 导出、训练与配对评测引擎
-│   │   ├── dotnet/                    #     HsHelmSimHost（.NET 10 离线模拟宿主）
+│   ├── hpc-protocol/               #   [MIT] 开放策略协议与对局轨迹格式契约
+│   ├── hpc-strategy-template/      #   [MIT] 第三方算法研究者的极简策略模板与离线评测脚本
+│   ├── hpc-sim-pilot/              #   [AGPL-3.0] HearthPilot 桥接、.pt2 导出、训练与配对评测引擎
+│   │   ├── dotnet/                    #     HpcSimHost（.NET 10 离线模拟宿主）
 │   │   └── vendor/HearthPilot/        #     [Git Submodule] 上游 AmazingAmbudance/HearthPilot
-│   ├── hshelm-operator/               #   [GPL-3.0] 搬运重构自 hslegend-arriver 的日志解析与交互适配层
-│   └── hshelm-strategies/             #   [GPL-3.0] 纯 Python 启发式基准、竞技场统计评分与迁移适配器代码
+│   ├── hpc-operator/               #   [GPL-3.0] 搬运重构自 hslegend-arriver 的日志解析与交互适配层
+│   └── hpc-strategies/             #   [GPL-3.0] 纯 Python 启发式基准、竞技场统计评分与迁移适配器代码
 │
 ├── scripts/                           # 实验、模型导出、构建与上游同步工具
 │   ├── replay_pilot.py                #   基于真实 Power.log 夹具的离线回放推理验证脚本
@@ -281,7 +281,7 @@ uv run python scripts/update_pilot.py use /path/to/checkpoint.pt
 
 本项目采用分层开源协议，严格遵守全部上游 Copyleft 兼容性要求：
 
-- **开放研究协议与策略模板（`packages/hshelm-protocol/`、`packages/hshelm-strategy-template/`）**：遵循 **MIT License**；
-- **迁移自上游的日志解析与适配层（`packages/hshelm-operator/`、`packages/hshelm-strategies/`）**：遵循 **GNU General Public License v3.0 (`GPL-3.0`)**；
-- **离线仿真与神经训练层（`packages/hshelm-sim-pilot/` / `HearthPilot` / `FasterStone`）**：遵循 **GNU Affero General Public License v3.0 (`AGPL-3.0`)**；
+- **开放研究协议与策略模板（`packages/hpc-protocol/`、`packages/hpc-strategy-template/`）**：遵循 **MIT License**；
+- **迁移自上游的日志解析与适配层（`packages/hpc-operator/`、`packages/hpc-strategies/`）**：遵循 **GNU General Public License v3.0 (`GPL-3.0`)**；
+- **离线仿真与神经训练层（`packages/hpc-sim-pilot/` / `HearthPilot` / `FasterStone`）**：遵循 **GNU Affero General Public License v3.0 (`AGPL-3.0`)**；
 - 依据 `GPL-3.0` 与 `AGPL-3.0` 第 13 条组合兼容条款，本项目整体以 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 协议开源，完整保留各上游项目的原始版权声明与许可证文件。

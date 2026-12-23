@@ -105,7 +105,7 @@ function relaunchElevatedWindows() {
 function maybeElevateWindowsOnStartup() {
   if (!IS_WIN) return false;
   if (
-    process.env.HEARTHSTONEHELM_NO_ELEVATE === '1' ||
+    process.env.HEARTHPILOT_CLIENT_NO_ELEVATE === '1' ||
     process.argv.includes('--no-elevate') ||
     process.argv.includes('--elevated-retry')
   ) {
@@ -182,7 +182,7 @@ function resolveRpcScriptRel(projectRoot) {
 }
 
 function resolvePilotDirRel(projectRoot) {
-  const vendorRel = path.join('packages', 'hshelm-sim-pilot', 'vendor', 'HearthPilot');
+  const vendorRel = path.join('packages', 'hpc-sim-pilot', 'vendor', 'HearthPilot');
   if (fs.existsSync(path.join(projectRoot, vendorRel))) return vendorRel;
   if (fs.existsSync(path.join(projectRoot, 'HearthPilot'))) return 'HearthPilot';
   if (fs.existsSync(path.join(projectRoot, 'hearthpilot'))) return 'hearthpilot';
@@ -340,7 +340,7 @@ async function showMacPermissions() {
   );
 }
 
-function migrateLegacyWorkspaceUserData(targetDir, seedPilotRel) {
+function migrateLegacyWorkspaceUserData(targetDir, seedPilotRel, seedDir = '') {
   // 1) Migrate legacy v1.2/v1.3 `hslegend-arriver/` or `arriver/` user data up to runtime-workspace root
   for (const legacyName of ['hslegend-arriver', 'arriver']) {
     const legacyDir = path.join(targetDir, legacyName);
@@ -363,7 +363,7 @@ function migrateLegacyWorkspaceUserData(targetDir, seedPilotRel) {
     }
   }
 
-  // 2) Migrate legacy top-level `HearthPilot/checkpoints/*.pt` into `packages/hshelm-sim-pilot/vendor/HearthPilot/checkpoints/`
+  // 2) Migrate legacy top-level `HearthPilot/checkpoints/*.pt` into `packages/hpc-sim-pilot/vendor/HearthPilot/checkpoints/`
   const newPilotDir = path.join(targetDir, seedPilotRel);
   for (const legacyPilotName of ['HearthPilot', 'hearthpilot']) {
     const oldPilot = path.join(targetDir, legacyPilotName);
@@ -385,6 +385,41 @@ function migrateLegacyWorkspaceUserData(targetDir, seedPilotRel) {
     }
     try {
       fs.rmSync(oldPilot, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  }
+
+  // 3) Migrate checkpoints from any renamed `packages/*-sim-pilot` directory and prune obsolete package dirs
+  const targetPkgsDir = path.join(targetDir, 'packages');
+  const seedPkgsDir = seedDir ? path.join(seedDir, 'packages') : '';
+  if (fs.existsSync(targetPkgsDir) && seedPkgsDir && fs.existsSync(seedPkgsDir)) {
+    try {
+      const validPkgNames = new Set(fs.readdirSync(seedPkgsDir));
+      const newCkpt = path.join(newPilotDir, 'checkpoints');
+      for (const entry of fs.readdirSync(targetPkgsDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || validPkgNames.has(entry.name)) continue;
+        const staleDir = path.join(targetPkgsDir, entry.name);
+        const staleCkpt = path.join(staleDir, 'vendor', 'HearthPilot', 'checkpoints');
+        if (fs.existsSync(staleCkpt)) {
+          try {
+            fs.mkdirSync(newCkpt, { recursive: true });
+            for (const f of fs.readdirSync(staleCkpt)) {
+              if (!f.endsWith('.pt')) continue;
+              const src = path.join(staleCkpt, f);
+              const dst = path.join(newCkpt, f);
+              if (!fs.existsSync(dst)) fs.copyFileSync(src, dst);
+            }
+          } catch {
+            // best-effort checkpoint preservation
+          }
+        }
+        try {
+          fs.rmSync(staleDir, { recursive: true, force: true });
+        } catch {
+          // ignore if temporarily locked
+        }
+      }
     } catch {
       // ignore
     }
@@ -423,37 +458,37 @@ function ensureSeededRuntimeWorkspace(seedDir) {
         'desktop/engine/settings.py',
         'desktop/engine/state.py',
         'desktop/engine/system.py',
-        'packages/hshelm-protocol/src/hshelm_protocol/__init__.py',
-        'packages/hshelm-protocol/src/hshelm_protocol/interfaces.py',
-        'packages/hshelm-protocol/src/hshelm_protocol/models.py',
-        'packages/hshelm-protocol/src/hshelm_protocol/arena.py',
-        'packages/hshelm-operator/src/hshelm_operator/actuator/fsm_action.py',
-        'packages/hshelm-operator/src/hshelm_operator/actuator/arena_runner.py',
-        'packages/hshelm-operator/src/hshelm_operator/perception/arena_log.py',
-        'packages/hshelm-operator/src/hshelm_operator/perception/arena_vision.py',
-        'packages/hshelm-operator/src/hshelm_operator/perception/card_catalog.py',
-        'packages/hshelm-strategies/src/hshelm_strategies/__init__.py',
-        'packages/hshelm-strategies/src/hshelm_strategies/arena/hsreplay_feed.py',
-        'packages/hshelm-strategies/src/hshelm_strategies/arena/scorer.py',
-        'packages/hshelm-operator/src/hshelm_operator/core/adapters/platform/macos.py',
-        'packages/hshelm-operator/src/hshelm_operator/core/application/consumed_actions.py',
-        'packages/hshelm-operator/src/hshelm_operator/core/application/recommendation_flow.py',
-        'packages/hshelm-operator/src/hshelm_operator/perception/config.py',
-        'packages/hshelm-operator/src/hshelm_operator/perception/log_state.py',
-        'packages/hshelm-operator/src/hshelm_operator/perception/observation_adapter.py',
-        'packages/hshelm-operator/src/hshelm_operator/perception/strategy.py',
-        'packages/hshelm-operator/src/hshelm_operator/runtime/bridge.py',
-        'packages/hshelm-operator/src/hshelm_operator/runtime/runners.py',
-        'packages/hshelm-operator/src/hshelm_operator/runtime/sdk_host.py',
-        'packages/hshelm-strategies/src/hshelm_strategies/hsbox/box_api/launcher.py',
-        'packages/hshelm-sim-pilot/src/hshelm_sim_pilot/_training_metadata.py',
-        'packages/hshelm-sim-pilot/src/hshelm_sim_pilot/custom_pilot.py',
-        'packages/hshelm-sim-pilot/src/hshelm_sim_pilot/hardware.py',
-        'packages/hshelm-sim-pilot/src/hshelm_sim_pilot/planner.py',
-        'packages/hshelm-sim-pilot/src/hshelm_sim_pilot/portable_model.py',
-        'packages/hshelm-sim-pilot/src/hshelm_sim_pilot/portable_advisor_bridge.py',
-        'packages/hshelm-sim-pilot/src/hshelm_sim_pilot/training_service.py',
-        'packages/hshelm-sim-pilot/src/hshelm_sim_pilot/training_worker.py',
+        'packages/hpc-protocol/src/hpc_protocol/__init__.py',
+        'packages/hpc-protocol/src/hpc_protocol/interfaces.py',
+        'packages/hpc-protocol/src/hpc_protocol/models.py',
+        'packages/hpc-protocol/src/hpc_protocol/arena.py',
+        'packages/hpc-operator/src/hpc_operator/actuator/fsm_action.py',
+        'packages/hpc-operator/src/hpc_operator/actuator/arena_runner.py',
+        'packages/hpc-operator/src/hpc_operator/perception/arena_log.py',
+        'packages/hpc-operator/src/hpc_operator/perception/arena_vision.py',
+        'packages/hpc-operator/src/hpc_operator/perception/card_catalog.py',
+        'packages/hpc-strategies/src/hpc_strategies/__init__.py',
+        'packages/hpc-strategies/src/hpc_strategies/arena/hsreplay_feed.py',
+        'packages/hpc-strategies/src/hpc_strategies/arena/scorer.py',
+        'packages/hpc-operator/src/hpc_operator/core/adapters/platform/macos.py',
+        'packages/hpc-operator/src/hpc_operator/core/application/consumed_actions.py',
+        'packages/hpc-operator/src/hpc_operator/core/application/recommendation_flow.py',
+        'packages/hpc-operator/src/hpc_operator/perception/config.py',
+        'packages/hpc-operator/src/hpc_operator/perception/log_state.py',
+        'packages/hpc-operator/src/hpc_operator/perception/observation_adapter.py',
+        'packages/hpc-operator/src/hpc_operator/perception/strategy.py',
+        'packages/hpc-operator/src/hpc_operator/runtime/bridge.py',
+        'packages/hpc-operator/src/hpc_operator/runtime/runners.py',
+        'packages/hpc-operator/src/hpc_operator/runtime/sdk_host.py',
+        'packages/hpc-strategies/src/hpc_strategies/hsbox/box_api/launcher.py',
+        'packages/hpc-sim-pilot/src/hpc_sim_pilot/_training_metadata.py',
+        'packages/hpc-sim-pilot/src/hpc_sim_pilot/custom_pilot.py',
+        'packages/hpc-sim-pilot/src/hpc_sim_pilot/hardware.py',
+        'packages/hpc-sim-pilot/src/hpc_sim_pilot/planner.py',
+        'packages/hpc-sim-pilot/src/hpc_sim_pilot/portable_model.py',
+        'packages/hpc-sim-pilot/src/hpc_sim_pilot/portable_advisor_bridge.py',
+        'packages/hpc-sim-pilot/src/hpc_sim_pilot/training_service.py',
+        'packages/hpc-sim-pilot/src/hpc_sim_pilot/training_worker.py',
       ]
         .map((rel) => {
           const p = path.join(seedDir, rel);
@@ -490,7 +525,7 @@ function ensureSeededRuntimeWorkspace(seedDir) {
 
   try {
     fs.mkdirSync(targetDir, { recursive: true });
-    migrateLegacyWorkspaceUserData(targetDir, seedPilotRel);
+    migrateLegacyWorkspaceUserData(targetDir, seedPilotRel, seedDir);
 
     if (seedHasFrontend) {
       fs.rmSync(path.join(targetDir, 'frontend', 'dist'), { recursive: true, force: true });
@@ -555,8 +590,7 @@ async function resolveProjectRoot(forcePrompt = false) {
   }
   if (!forcePrompt) {
     const candidates = [];
-    if (process.env.HEARTHSTONEHELM_ROOT) candidates.push(process.env.HEARTHSTONEHELM_ROOT);
-    if (process.env.HEARTHHELM_ROOT) candidates.push(process.env.HEARTHHELM_ROOT);
+    if (process.env.HEARTHPILOT_CLIENT_ROOT) candidates.push(process.env.HEARTHPILOT_CLIENT_ROOT);
     if (process.env.HS_PILOT_ROOT) candidates.push(process.env.HS_PILOT_ROOT);
 
     const userLoc = readJsonSafe(getUserLocatorPath());
@@ -599,8 +633,6 @@ async function resolveProjectRoot(forcePrompt = false) {
       path.resolve(__dirname, '..'),
       path.join(os.homedir(), 'workspace', 'HearthPilot-Client'),
       path.join(os.homedir(), 'HearthPilot-Client'),
-      path.join(os.homedir(), 'workspace', 'HearthStoneHelm'),
-      path.join(os.homedir(), 'HearthStoneHelm'),
       path.join(os.homedir(), 'workspace', 'hs-mac-pilot'),
       path.join(os.homedir(), 'hs-mac-pilot')
     );
@@ -609,15 +641,12 @@ async function resolveProjectRoot(forcePrompt = false) {
       if (process.env.LOCALAPPDATA) {
         fallbackCandidates.push(
           path.join(process.env.LOCALAPPDATA, 'HearthPilot-Client'),
-          path.join(process.env.LOCALAPPDATA, 'HearthStoneHelm'),
           path.join(process.env.LOCALAPPDATA, 'hs-mac-pilot')
         );
       }
       fallbackCandidates.push(
         'C:\\HearthPilot-Client',
         'D:\\HearthPilot-Client',
-        'C:\\HearthStoneHelm',
-        'D:\\HearthStoneHelm',
         'C:\\hs-mac-pilot',
         'D:\\hs-mac-pilot'
       );
@@ -686,9 +715,9 @@ function buildBackendEnv(projectRoot = '') {
     ...process.env,
     [pathKey]: mergedPath,
     DOTNET_ROOT: defaultDotnetRoot,
-    HEARTHSTONEHELM_PARENT_PID: String(process.pid),
-    HEARTHSTONEHELM_NO_STDOUT_ECHO: '1',
-    ...(projectRoot ? { HSHELM_PROJECT_ROOT: projectRoot, HSHELM_HOME: projectRoot } : {}),
+    HEARTHPILOT_CLIENT_PARENT_PID: String(process.pid),
+    HEARTHPILOT_CLIENT_NO_STDOUT_ECHO: '1',
+    ...(projectRoot ? { HPC_PROJECT_ROOT: projectRoot, HPC_HOME: projectRoot } : {}),
     PYTHONUNBUFFERED: '1',
     PYTHONIOENCODING: 'utf-8',
     PYTHONUTF8: '1',
@@ -994,7 +1023,7 @@ function configureAboutPanel() {
       version: IS_MAC ? 'macOS Apple Silicon (arm64)' : 'Windows (x64)',
       copyright: 'AGPL-3.0 · 仅限 AI / 机器学习 / Electron 学习交流 · 永久免费不接受任何付费或赞赏',
       credits:
-        '围绕上游开源项目 HearthPilot 构建的第三方非官方桌面学习客户端（简称 HPC，原名 HearthStoneHelm），作者纯粹出于学习 AI、机器学习（PyTorch）、Python 与 Electron 桌面技术的目的构建本项目。操作层代码完全基于前人开源项目（HSLegendArriver / HSArriver-Moyu / AutoHS）搬运整合，作者本人未自行生产操作层代码。本项目永久免费，绝不接受任何金钱、付费或赞赏。',
+        '围绕上游开源项目 HearthPilot 构建的第三方非官方桌面学习客户端（简称 HPC），作者纯粹出于学习 AI、机器学习（PyTorch）、Python 与 Electron 桌面技术的目的构建本项目。操作层代码完全基于前人开源项目（HSLegendArriver / HSArriver-Moyu / AutoHS）搬运整合，作者本人未自行生产操作层代码。本项目永久免费，绝不接受任何金钱、付费或赞赏。',
       website: 'https://github.com/xingbofeng/HearthPilot-Client',
     });
   } catch {
@@ -1159,7 +1188,7 @@ function buildAppMenu() {
                     title: `关于 ${brandLabel}`,
                     message: `${brandLabel} v${app.getVersion()}`,
                     detail:
-                      '围绕上游开源项目 HearthPilot 构建的第三方非官方桌面学习客户端（简称 HPC，原名 HearthStoneHelm，无端口原生 IPC 架构），作者纯粹出于学习 AI、机器学习（PyTorch）、Python 与 Electron 桌面技术的目的构建。\n\n' +
+                      '围绕上游开源项目 HearthPilot 构建的第三方非官方桌面学习客户端（简称 HPC，无端口原生 IPC 架构），作者纯粹出于学习 AI、机器学习（PyTorch）、Python 与 Electron 桌面技术的目的构建。\n\n' +
                       '• 离线训练与推理：内置 .NET 10 FasterStone 离线模拟器、HearthPilot 神经搜索与 MIT 开放策略协议\n' +
                       '• 操作层代码溯源：操作层与交互适配代码完全基于前人开源项目（HSLegendArriver / HSArriver-Moyu / AutoHS）搬运整合，作者本人未自行生产操作层代码\n' +
                       '• 严正声明：本项目永久免费开源，绝不接受任何金钱、付费、赞赏/打赏或商业合作\n' +
@@ -1384,7 +1413,7 @@ async function createMainWindow() {
     return { accessibility, screen };
   };
 
-  const view = process.env.HEARTHSTONEHELM_SKIP_PERM_GATE === '1'
+  const view = process.env.HEARTHPILOT_CLIENT_SKIP_PERM_GATE === '1'
     ? '' : startupView(process.platform, checkMacPermissionsSync());
   await mainWindow.loadFile(path.join(__dirname, 'splash.html'));
   try {

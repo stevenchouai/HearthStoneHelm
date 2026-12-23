@@ -45,16 +45,16 @@ _DESKTOP_DIR = _THIS_FILE.parents[1]
 _REPO_ROOT = _THIS_FILE.parents[2]
 for _cand in (
     _DESKTOP_DIR,
-    _REPO_ROOT / "packages" / "hshelm-protocol" / "src",
-    _REPO_ROOT / "packages" / "hshelm-operator" / "src",
-    _REPO_ROOT / "packages" / "hshelm-strategies" / "src",
-    _REPO_ROOT / "packages" / "hshelm-sim-pilot" / "src",
+    _REPO_ROOT / "packages" / "hpc-protocol" / "src",
+    _REPO_ROOT / "packages" / "hpc-operator" / "src",
+    _REPO_ROOT / "packages" / "hpc-strategies" / "src",
+    _REPO_ROOT / "packages" / "hpc-sim-pilot" / "src",
 ):
     _s = str(_cand)
     if _cand.is_dir() and _s not in sys.path:
         sys.path.insert(0, _s)
 
-if os.name == "nt" and os.getenv("HSHELM_RUNTIME"):
+if os.name == "nt" and os.getenv("HPC_RUNTIME"):
     try:
         from cuda_runtime import activate
 
@@ -62,7 +62,7 @@ if os.name == "nt" and os.getenv("HSHELM_RUNTIME"):
     except Exception as _cuda_exc:
         sys.stderr.write(f"[WARN] CUDA overlay activation failed, falling back to CPU: {_cuda_exc}\n")
 
-from hshelm_operator.perception import hs_logging, version
+from hpc_operator.perception import hs_logging, version
 
 from engine import arena, automation, plugins, resident, schedule, settings, state, system, training
 
@@ -322,7 +322,7 @@ def _start_background_services() -> None:
     state.SERVER_STARTED_AT = time.time()
     if sys.platform == "win32":
         try:
-            from hshelm_operator.viewport import display_mapping
+            from hpc_operator.viewport import display_mapping
 
             display_mapping.dpi_aware()
         except Exception:
@@ -354,9 +354,7 @@ def _start_background_services() -> None:
             except Exception:
                 pass
 
-    parent_pid_raw = (
-        os.environ.get("HEARTHSTONEHELM_PARENT_PID") or os.environ.get("HEARTHHELM_PARENT_PID") or ""
-    ).strip()
+    parent_pid_raw = (os.environ.get("HEARTHPILOT_CLIENT_PARENT_PID") or "").strip()
     if parent_pid_raw.isdigit() and int(parent_pid_raw) > 1:
         watch_ppid = int(parent_pid_raw)
 
@@ -386,8 +384,8 @@ def _start_background_services() -> None:
 
     def _deferred_startup() -> None:
         try:
-            from hshelm_sim_pilot.planner import ensure_hearthstone_logging
-            from hshelm_operator.perception.arena_log import ensure_arena_log_config
+            from hpc_sim_pilot.planner import ensure_hearthstone_logging
+            from hpc_operator.perception.arena_log import ensure_arena_log_config
 
             hs_log_status = ensure_hearthstone_logging()
             arena_log_status = ensure_arena_log_config()
@@ -399,6 +397,10 @@ def _start_background_services() -> None:
                 state.log("SYS", "已自动写入炉石日志配置（Power/LoadingScreen/Decks/Arena）；若炉石正在运行，重启后生效。")
         except Exception as exc:
             state.log("WARN", f"自动配置炉石日志失败（不影响已配置环境）：{exc}")
+        try:
+            state.run_log_cleanup(log_root=str(cfg.get("log_root") or ""), force=True)
+        except Exception as exc:
+            state.log("WARN", f"自动清理历史日志失败（不影响运行）：{exc}")
         try:
             schedule.boot_resume_schedule()
         except Exception as exc:

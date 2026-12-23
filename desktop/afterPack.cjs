@@ -50,7 +50,7 @@ function detectDefaultLocalIdentity() {
 
 function verifyBundle(resources) {
   // Keep probes, user data and any caches out of the signed app.
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hshelm-smoke-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hpc-smoke-'));
   try {
     const project = path.join(tmp, 'workspace');
     fs.cpSync(path.join(resources, 'backend'), project, { recursive: true });

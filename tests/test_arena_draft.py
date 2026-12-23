@@ -9,18 +9,18 @@ from typing import Any
 import numpy as np
 import pytest
 
-from hshelm_operator.actuator import fsm_action
-from hshelm_operator.actuator.arena_runner import (
+from hpc_operator.actuator import fsm_action
+from hpc_operator.actuator.arena_runner import (
     ArenaAutomationRunner,
     ArenaRunConfig,
     compute_mana_curve,
     summarize_drafted_deck,
 )
-from hshelm_operator.perception.arena_log import ArenaLogTracker, ensure_arena_log_config
-from hshelm_operator.perception.arena_vision import ArenaVisionPerceiver
-from hshelm_operator.perception.card_catalog import CardCatalog, default_catalog
-from hshelm_protocol import DraftCandidate, DraftObservation
-from hshelm_strategies.arena import (
+from hpc_operator.perception.arena_log import ArenaLogTracker, ensure_arena_log_config
+from hpc_operator.perception.arena_vision import ArenaVisionPerceiver
+from hpc_operator.perception.card_catalog import CardCatalog, default_catalog
+from hpc_protocol import DraftCandidate, DraftObservation
+from hpc_strategies.arena import (
     HsReplayArenaStatsFeed,
     PublicArenaDraftStrategy,
     parse_hsreplay_arena_payload,
@@ -29,15 +29,15 @@ from hshelm_strategies.arena import (
 
 @pytest.fixture(autouse=True)
 def _isolated_arena_test_sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Isolate ui_config.json, HSHELM_HOME, stats warming, and real log.config from workspace/user state."""
+    """Isolate ui_config.json, HPC_HOME, stats warming, and real log.config from workspace/user state."""
     from engine import arena as engine_arena
     from engine import state as engine_state
-    from hshelm_operator.actuator import arena_runner as ar_mod
-    from hshelm_operator.perception import config as cfg_mod
-    from hshelm_strategies.arena import hsreplay_feed as feed_mod
+    from hpc_operator.actuator import arena_runner as ar_mod
+    from hpc_operator.perception import config as cfg_mod
+    from hpc_strategies.arena import hsreplay_feed as feed_mod
 
     cfg_file = tmp_path / "isolated_ui_config.json"
-    monkeypatch.setenv("HSHELM_HOME", str(tmp_path))
+    monkeypatch.setenv("HPC_HOME", str(tmp_path))
     monkeypatch.setattr(cfg_mod, "CONFIG_PATH", cfg_file)
     monkeypatch.setattr(cfg_mod, "_UI_CONFIG_CACHE", None)
     monkeypatch.setattr(engine_state, "CONFIG_PATH", cfg_file)
@@ -589,7 +589,7 @@ def test_rpc_server_arena_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_decision_to_dict_and_draft_only_and_ticket_gate(tmp_path: Path) -> None:
-    from hshelm_operator.actuator.arena_runner import decision_to_dict
+    from hpc_operator.actuator.arena_runner import decision_to_dict
 
     blank_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     ocr = _ScriptedOcrBackend()
@@ -883,7 +883,7 @@ def test_p1_unavailable_combat_strategy_rejected_when_auto_battle_enabled(monkey
 
 
 def test_class_aware_curve_delta_split_and_spell_ratio_guard(tmp_path: Path) -> None:
-    from hshelm_operator.actuator.arena_runner import decision_to_dict
+    from hpc_operator.actuator.arena_runner import decision_to_dict
 
     cat = default_catalog()
     assert cat is not None
@@ -1061,7 +1061,7 @@ def test_auto_use_and_gold_purchase_tavern_ticket_flows(tmp_path: Path) -> None:
 
 
 def test_hdt_upgraded_reprint_sum_loo_prior_curve_room_and_dead_card_levers(tmp_path: Path) -> None:
-    from hshelm_strategies.arena.hsreplay_feed import leave_one_out_target
+    from hpc_strategies.arena.hsreplay_feed import leave_one_out_target
 
     cards_by_id = {
         "CS2_029": {"id": "CS2_029", "name": "火球术", "type": "SPELL", "cost": 4, "cardClass": "MAGE", "text": "造成6点伤害。", "collectible": True},
@@ -1408,7 +1408,7 @@ def test_hdt_audit_edge_cases_raptor_token_tutor_sidequest_aura_and_class_rank(t
     assert dec_cut.evaluations[0].total_score >= 1.0
 
     # 10) Dual-class card (`cardClass=None`, `classes=[...]`) must NOT be tagged `is_neutral` in ridge features
-    from hshelm_strategies.arena.scorer import _extract_ridge_features
+    from hpc_strategies.arena.scorer import _extract_ridge_features
 
     dual_card = {
         "id": "END_002", "name": "邪恶荒裔怪", "type": "MINION", "cost": 2, "attack": 2, "health": 3,
@@ -1428,7 +1428,7 @@ def test_audit_p1_p2_full_regression_suite(tmp_path: Path) -> None:
     import json
     import threading
     import time
-    from hshelm_operator.actuator.arena_runner import decision_to_dict
+    from hpc_operator.actuator.arena_runner import decision_to_dict
 
     cards_by_id = {
         "YETI": {"id": "YETI", "name": "冰风雪人", "type": "MINION", "cost": 4, "attack": 4, "health": 5, "cardClass": "NEUTRAL", "collectible": True},
@@ -1742,7 +1742,7 @@ def test_audit_review_table_remaining_assertions(tmp_path: Path) -> None:
     import threading
     from unittest.mock import patch
 
-    from hshelm_strategies.arena.scorer import _RIDGE_WEIGHTS, _extract_ridge_features
+    from hpc_strategies.arena.scorer import _RIDGE_WEIGHTS, _extract_ridge_features
 
     cards_by_id = {
         "YETI": {"id": "YETI", "name": "冰风雪人", "type": "MINION", "cost": 4, "attack": 4, "health": 5, "cardClass": "NEUTRAL", "collectible": True},
@@ -2005,7 +2005,7 @@ def test_arena_post_game_dismiss_and_auto_next_and_stop_after_game(tmp_path: Pat
 def test_arena_idle_draft_preview_skips_cold_paddle_on_win32(monkeypatch: pytest.MonkeyPatch) -> None:
     import threading
     from engine import arena as engine_arena
-    from hshelm_strategies.hsbox.ocr import paddle_adapter
+    from hpc_strategies.hsbox.ocr import paddle_adapter
 
     preview = engine_arena.IdleDraftPreview()
     monkeypatch.setattr(engine_arena.sys, "platform", "win32")
@@ -2026,7 +2026,7 @@ def test_arena_battling_exposes_match_and_box_winrate(monkeypatch: pytest.Monkey
     import time
     from types import SimpleNamespace
     from engine import arena as engine_arena, system as engine_system
-    from hshelm_operator.actuator import fsm_action as fsm
+    from hpc_operator.actuator import fsm_action as fsm
 
     monkeypatch.setattr(
         engine_arena,
@@ -2078,7 +2078,7 @@ def test_arena_idle_status_auto_syncs_progress_and_mana_curve_from_logs(
 ) -> None:
     import base64
     from engine import arena as engine_arena, state as engine_state
-    from hshelm_operator.perception.arena_log import (
+    from hpc_operator.perception.arena_log import (
         decode_hearthstone_deckstring,
         read_arena_deck_from_decks_log,
     )
@@ -2214,9 +2214,9 @@ def test_sidebar_overlay_text_never_hijacks_splash_main_menu_or_mode_select() ->
     assert p_mode.screen == "mode_select"
     assert p_mode.action_point == (680, 520)
 
-    # 5) Own overlay sidebar header ("炉石星舵") + "等待手动入场" / "通票入场" must NOT false-trigger ticket_entry!
+    # 5) Own overlay sidebar header ("HPC") + "等待手动入场" / "通票入场" must NOT false-trigger ticket_entry!
     ocr.current_lines = [
-        ("炉石星舵", 1660, 42),
+        ("HPC", 1660, 42),
         ("等待手动入场", 1690, 155),
         ("正在检查旅店通票与金币入场", 1700, 195),
         ("选择英雄", 845, 135),
@@ -2234,7 +2234,7 @@ def test_windows_draft_overlay_ttl_survives_ocr_pass_and_expires_on_stall(monkey
     import sys as _sys
     import threading
     from types import SimpleNamespace
-    from hshelm_operator.actuator import arena_runner as ar_mod
+    from hpc_operator.actuator import arena_runner as ar_mod
     from engine import arena as engine_arena
 
     if _sys.platform == "win32":
@@ -2445,7 +2445,7 @@ def test_post_game_bottom_click_to_continue_and_defeat_banner_recognized_in_main
 
 def test_inspect_unfinished_power_game_and_arena_mid_match_resume(tmp_path: Path) -> None:
     """Mid-match Arena resume: unfinished GT_ARENA resumes directly when auto_battle=True; GT_RANKED & draft-only still abort."""
-    from hshelm_operator.perception.arena_log import arena_power_updates, inspect_unfinished_power_game
+    from hpc_operator.perception.arena_log import arena_power_updates, inspect_unfinished_power_game
 
     session_dir = tmp_path / "Hearthstone_2026_12_22_15_00_00"
     session_dir.mkdir(parents=True)
@@ -2576,8 +2576,8 @@ def test_box_queue_gate_and_arena_box_crash_circuit_breaker(tmp_path: Path, monk
     """Debounced HSBox circuit-breaker tolerates transient hiccups/packet loss and blocks on sustained crashes."""
     import sys
 
-    from hshelm_operator.perception import config as cfg_mod
-    from hshelm_strategies.hsbox.box_api import health
+    from hpc_operator.perception import config as cfg_mod
+    from hpc_strategies.hsbox.box_api import health
 
     monkeypatch.setattr(sys, "platform", "win32")
     now = [100.0]
@@ -2664,8 +2664,8 @@ def test_ladder_fsm_box_crash_circuit_breaker_blocks_queue_and_post_game_start(m
     """Ladder FSM must abort on sustained HSBox crash and never click match_opponent or post-game Start."""
     import sys
 
-    from hshelm_operator.actuator import fsm_action
-    from hshelm_strategies.hsbox.box_api import health
+    from hpc_operator.actuator import fsm_action
+    from hpc_strategies.hsbox.box_api import health
 
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(fsm_action, "effective_uses_box_ai", lambda: True)
@@ -2798,7 +2798,7 @@ def test_arena_rewards_with_revealed_tavern_ticket_opens_top_chest_and_done(tmp_
 
 def test_hsbox_arena_draft_strategy_reads_hero_card_legendary_and_fold_dom(tmp_path: Path) -> None:
     """HsBoxArenaDraftStrategy uses NetEase HSBox DOM hero winrates, card scores, legendary tiers, and fold discard%."""
-    from hshelm_strategies.arena import HsBoxArenaDomClient, HsBoxArenaDraftStrategy
+    from hpc_strategies.arena import HsBoxArenaDomClient, HsBoxArenaDraftStrategy
 
     class _FakeHsBoxDomClient(HsBoxArenaDomClient):
         def __init__(self) -> None:
@@ -2908,7 +2908,7 @@ def test_hsbox_arena_draft_strategy_reads_hero_card_legendary_and_fold_dom(tmp_p
     assert dec_cut.chosen_slot == 1 and dec_cut.cut_card_ids == ("C2",)
 
     # 5) On-screen HSBox `选择率` plaques take Priority 1: 70.57% (slot 1) beats T1 27.96% (slot 2) and T4 12.32% (slot 0)
-    from hshelm_operator.perception.arena_vision import _extract_hsbox_pick_rates
+    from hpc_operator.perception.arena_vision import _extract_hsbox_pick_rates
 
     plaque_lines = [
         ("强度", 0.99, (445, 612)),
@@ -3031,7 +3031,7 @@ def test_hsbox_dom_fast_path_skips_full_ocr_and_keeps_plaques_steady(tmp_path: P
     """Windows HSBox DOM mid-draft fast-path: skips full-frame OCR via narrow pick-rate strip,
     confirms Frame 2 in pure DOM without a 2nd OCR, keeps top plaques visible across card flips,
     clears cleanly after Pick 30, and falls back to full OCR if pick-rate plaques disappear."""
-    from hshelm_strategies.arena.hsbox_draft import (
+    from hpc_strategies.arena.hsbox_draft import (
         HsBoxActiveOffer,
         HsBoxAiDraftRec,
         HsBoxArenaDomClient,

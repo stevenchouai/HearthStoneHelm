@@ -11,11 +11,11 @@ import numpy as np
 import pytest
 
 from engine import arena, automation, resident, schedule, settings, state
-from hshelm_operator.actuator import arena_runner, battle_entry, click_driver, fsm_action as fsm
-from hshelm_operator.actuator.arena_runner import ArenaAutomationRunner, ArenaRunConfig
-from hshelm_operator.perception import config, log_op
-from hshelm_operator.perception.arena_vision import ArenaVisionPerceiver
-from hshelm_strategies.arena import HsReplayArenaStatsFeed
+from hpc_operator.actuator import arena_runner, battle_entry, click_driver, fsm_action as fsm
+from hpc_operator.actuator.arena_runner import ArenaAutomationRunner, ArenaRunConfig
+from hpc_operator.perception import config, log_op
+from hpc_operator.perception.arena_vision import ArenaVisionPerceiver
+from hpc_strategies.arena import HsReplayArenaStatsFeed
 
 
 @pytest.fixture(autouse=True)
@@ -23,6 +23,9 @@ def sandbox(monkeypatch, tmp_path):
     path = tmp_path / "ui_config.json"
     monkeypatch.setattr(config, "CONFIG_PATH", path)
     monkeypatch.setattr(config, "_UI_CONFIG_CACHE", None)
+    monkeypatch.setattr(state, "ROOT", tmp_path)
+    monkeypatch.setattr(state, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr(state, "RUNTIME_LOG", tmp_path / "ui_log_last.txt")
     monkeypatch.setattr(state, "CONFIG_PATH", path)
     monkeypatch.setattr(state, "CTRL", state.Controller())
     monkeypatch.setattr(state, "ENTER_STATE", {"running": False})
@@ -42,13 +45,13 @@ def sandbox(monkeypatch, tmp_path):
     monkeypatch.setattr(fsm, "time_begin", 0.0)
     monkeypatch.setattr(click_driver, "_IN_BATTLE", False)
     monkeypatch.setattr(fsm, "info_print", lambda *args: None)
-    monkeypatch.setenv("HSHELM_HOME", str(tmp_path))
+    monkeypatch.setenv("HPC_HOME", str(tmp_path))
     config.update_ui_config_keys({"name": "Test#1234", "log_root": str(tmp_path), "strategy": "rule:aggro"})
 
 
 @pytest.fixture
 def scene(monkeypatch, tmp_path):
-    from hshelm_operator.viewport import get_screen
+    from hpc_operator.viewport import get_screen
 
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "stats.json")
@@ -251,7 +254,7 @@ def test_handoff_only_for_fresh_arena_game(scene, monkeypatch, tmp_path, kind):
 
 @pytest.mark.parametrize("action", ["legacy", "enter", "restart", "mode", "concede", "arm", "recover", "schedule", "calibration"])
 def test_ladder_entry_points_refuse_arena_owner(action, monkeypatch):
-    from hshelm_operator.guardian import hs_restart
+    from hpc_operator.guardian import hs_restart
 
     monkeypatch.setattr(arena, "_ARENA_STARTING", True)
     monkeypatch.setattr(threading.Thread, "start", lambda _: pytest.fail("started another worker"))
@@ -498,7 +501,7 @@ def test_arena_battle_does_not_modify_ladder_score(monkeypatch):
     monkeypatch.setattr(fsm, "check_hearthstone_liveness", lambda: None)
     monkeypatch.setattr(fsm, "run_automatic_battle_step", lambda: fsm.FSM_QUITTING_BATTLE)
     monkeypatch.setattr(fsm, "_record_human_session_game_end", lambda: None)
-    from hshelm_operator.telemetry import cumulative_stats
+    from hpc_operator.telemetry import cumulative_stats
     monkeypatch.setattr(cumulative_stats, "record_game", lambda **kw: None)
     fsm.set_runtime_strategy_override("rule:midrange")
     assert fsm.Battling() == fsm.FSM_QUITTING_BATTLE
@@ -666,7 +669,7 @@ def test_existing_match_discover_is_not_a_draft(scene, tmp_path):
 
 
 def test_missing_power_log_aborts_handoff(tmp_path):
-    from hshelm_operator.perception.arena_log import arena_power_updates
+    from hpc_operator.perception.arena_log import arena_power_updates
 
     session = tmp_path / "Hearthstone_2026_12_21_12_00_00"
     session.mkdir()
@@ -821,7 +824,7 @@ def test_battle_entry_identify_rejects_health_advisory_with_hearthstone_logo(mon
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     monkeypatch.setattr(battle_entry, "_visible", lambda *a, **kw: {"visible": False, "score": 0.0, "reason": "low_score"})
     monkeypatch.setattr(battle_entry, "plate_pixels", lambda *a, **kw: [0] * 9)
-    from hshelm_operator.core.adapters.platform import macos as macos_mod
+    from hpc_operator.core.adapters.platform import macos as macos_mod
     monkeypatch.setattr(
         macos_mod,
         "vision_ocr_lines",
@@ -1341,7 +1344,7 @@ def test_hotkey_stop_then_restart_resumes_visible_draft_with_existing_deck(scene
 
 
 def test_auto_draft_focuses_existing_game_even_when_ticket_gate_prevents_click(scene, monkeypatch):
-    from hshelm_operator.viewport import get_screen
+    from hpc_operator.viewport import get_screen
 
     sequence = []
     scene.lines = [("竞技模式", (760, 110)), ("切换模式", (1500, 115)), ("0张通票", (1500, 520))]
@@ -1437,7 +1440,7 @@ def test_real_cn_ready_up_screen_without_30_of_30_stops_cleanly_on_mac(scene):
 
 def test_ctrl_q_breakpoint_resumes_hero_preview_legendary_and_card_pick_with_curve_breakdown(scene, monkeypatch, tmp_path):
     """Verify Ctrl+Q resume from Hero Pick, blurred Hero Preview, Legendary Pick (visual class fallback), and mid-draft Card Pick with curve deltas & fit_notes."""
-    from hshelm_operator.perception.arena_log import ArenaLogTracker
+    from hpc_operator.perception.arena_log import ArenaLogTracker
 
     # 1) ArenaLogTracker parses real CN Hearthstone `Got new draft deck with ID:` line and restores hero + drafted deck
     session = tmp_path / "Hearthstone_2026_12_22_02_00_00"

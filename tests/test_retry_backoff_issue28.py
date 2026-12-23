@@ -10,14 +10,14 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from hshelm_operator.actuator import click_driver
-from hshelm_operator.actuator.manual_controller import ClickExecutor, Target
-from hshelm_operator.core.adapters.legacy.recommendation import AdaptedAction
-from hshelm_operator.core.application.recommendation_flow import (
+from hpc_operator.actuator import click_driver
+from hpc_operator.actuator.manual_controller import ClickExecutor, Target
+from hpc_operator.core.adapters.legacy.recommendation import AdaptedAction
+from hpc_operator.core.application.recommendation_flow import (
     FlowStepStatus,
     RecommendationFlow,
 )
-from hshelm_operator.core.domain.recommendation import (
+from hpc_operator.core.domain.recommendation import (
     ActionKind,
     ProposedAction,
     SlotRef,

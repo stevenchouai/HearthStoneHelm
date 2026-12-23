@@ -15,9 +15,9 @@ import pytest
 
 from engine import plugins as engine_plugins
 from engine import state as engine_state
-from hshelm_operator.actuator import fsm_action
-from hshelm_operator.perception import config
-from hshelm_operator.runtime import sdk_host
+from hpc_operator.actuator import fsm_action
+from hpc_operator.perception import config
+from hpc_operator.runtime import sdk_host
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,7 +31,7 @@ def isolated_engine_sdk(tmp_path: Path, monkeypatch):
     )
     monkeypatch.setattr(config, "CONFIG_PATH", cfg_file)
     monkeypatch.setattr(engine_state, "CONFIG_PATH", cfg_file)
-    monkeypatch.setenv("HSHELM_PLUGINS_DIR", str(tmp_path / "plugins"))
+    monkeypatch.setenv("HPC_PLUGINS_DIR", str(tmp_path / "plugins"))
     sdk_host._REGISTRY_SINGLETON = None
     sdk_host._REGISTRY_HOME = None
     old_engine = fsm_action._decision_engine
@@ -60,12 +60,12 @@ def test_desktop_engine_plugins_lifecycle_and_no_mcp(isolated_engine_sdk: Path):
     # 2. Mount local plugin dir and run decision through fsm_action.get_decision_engine
     plugin_dir = isolated_engine_sdk / "my_plugin"
     plugin_dir.mkdir()
-    (plugin_dir / "hshelm.toml").write_text(
+    (plugin_dir / "hpc.toml").write_text(
         '[strategy]\nid = "demo.local"\nname = "本地测试策略"\nversion = "0.1.0"\nentrypoint = "strategy:LocalBot"\n',
         encoding="utf-8",
     )
     (plugin_dir / "strategy.py").write_text(
-        "from hshelm_protocol import DecisionTrace, GameAction, StrategyProvider\n"
+        "from hpc_protocol import DecisionTrace, GameAction, StrategyProvider\n"
         "class LocalBot(StrategyProvider):\n"
         "    def decide(self, obs):\n"
         "        return DecisionTrace(action=GameAction.end_turn(), winrate=0.77, reason='本地插件收尾')\n",
@@ -116,8 +116,8 @@ def test_desktop_engine_plugins_lifecycle_and_no_mcp(isolated_engine_sdk: Path):
 def test_portless_json_rpc_stdio_engine_subprocess(tmp_path: Path):
     """End-to-end proof: desktop/engine/rpc_server.py serves NDJSON over stdio with zero ports."""
     env = dict(os.environ)
-    env["HSHELM_HOME"] = str(tmp_path)
-    env["HSHELM_PROJECT_ROOT"] = str(REPO_ROOT)
+    env["HPC_HOME"] = str(tmp_path)
+    env["HPC_PROJECT_ROOT"] = str(REPO_ROOT)
     env["PYTHONUTF8"] = "1"
     proc = subprocess.Popen(
         [sys.executable, str(REPO_ROOT / "desktop" / "engine" / "rpc_server.py"), "--no-autostart"],
@@ -211,17 +211,17 @@ def test_electron_packaging_config_and_cold_start_import_smoke(tmp_path: Path):
     env = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("PYTHONPATH", "HSHELM_PROJECT_ROOT", "HSHELM_HOME", "HSHELM_PILOT_DIR")
+        if k not in ("PYTHONPATH", "HPC_PROJECT_ROOT", "HPC_HOME", "HPC_PILOT_DIR")
     }
     env["PYTHONUTF8"] = "1"
-    env["HSHELM_PROJECT_ROOT"] = str(ws)
-    env["HSHELM_HOME"] = str(ws)
+    env["HPC_PROJECT_ROOT"] = str(ws)
+    env["HPC_HOME"] = str(ws)
     probe = (
         "import sys; sys.path.insert(0, 'desktop'); "
         "from engine import rpc_server, plugins, state, system; "
-        "import hshelm_protocol, hshelm_operator, hshelm_strategies, hshelm_sim_pilot; "
-        "from hshelm_operator.paths import resolve_cards_json_path; "
-        "assert 'runtime-workspace' in hshelm_operator.__file__, hshelm_operator.__file__; "
+        "import hpc_protocol, hpc_operator, hpc_strategies, hpc_sim_pilot; "
+        "from hpc_operator.paths import resolve_cards_json_path; "
+        "assert 'runtime-workspace' in hpc_operator.__file__, hpc_operator.__file__; "
         "assert resolve_cards_json_path().is_file(); "
         "assert any(r['key'] == 'rule:tempo' for r in plugins.api_plugins_overview()['builtin_rules']); "
         "print('COLD_START_OK')"
@@ -240,19 +240,19 @@ def test_electron_packaging_config_and_cold_start_import_smoke(tmp_path: Path):
 
 def test_real_strategy_entities_str_entity_id_board_entry_and_adapt_roundtrip():
     """Regression: real `StrategyEntity` uses `str` entity_id and `ordered_board` yields `BoardEntry`."""
-    from hshelm_operator.core.adapters.legacy.actions import (
+    from hpc_operator.core.adapters.legacy.actions import (
         AttackAction,
         DiscoverChoiceAction,
         HeroPowerAction,
         PlayCardAction,
         UseLocationAction,
     )
-    from hshelm_operator.core.adapters.legacy.recommendation import adapt_action
-    from hshelm_operator.perception.observation_adapter import (
+    from hpc_operator.core.adapters.legacy.recommendation import adapt_action
+    from hpc_operator.perception.observation_adapter import (
         game_action_to_proposed_action,
         observation_from_strategy_state,
     )
-    from hshelm_operator.perception.strategy_entity import (
+    from hpc_operator.perception.strategy_entity import (
         StrategyHero,
         StrategyHeroPower,
         StrategyLocation,
@@ -260,7 +260,7 @@ def test_real_strategy_entities_str_entity_id_board_entry_and_adapt_roundtrip():
         StrategySpell,
         StrategyWeapon,
     )
-    from hshelm_protocol import EntityRef, GameAction, GameObservation
+    from hpc_protocol import EntityRef, GameAction, GameObservation
 
     hand_minion = StrategyMinion(
         entity_id="16",
@@ -532,10 +532,10 @@ def test_protocol_engine_bridge_respects_blocked_action_keys():
     """ProtocolEngineBridge skips blacklisted actions, tries candidates, and safely falls back to END_TURN."""
     from types import SimpleNamespace
 
-    from hshelm_operator.core.domain.recommendation import ActionKind
-    from hshelm_operator.perception.observation_adapter import observation_from_strategy_state
-    from hshelm_operator.runtime.bridge import ProtocolEngineBridge
-    from hshelm_protocol import CandidateScore, DecisionTrace, EntityRef, GameAction, StrategyProvider
+    from hpc_operator.core.domain.recommendation import ActionKind
+    from hpc_operator.perception.observation_adapter import observation_from_strategy_state
+    from hpc_operator.runtime.bridge import ProtocolEngineBridge
+    from hpc_protocol import CandidateScore, DecisionTrace, EntityRef, GameAction, StrategyProvider
 
     card1 = SimpleNamespace(entity_id="30", card_id="CATA_136", cardtype="SPELL", current_cost=1, name="艾萨拉的胜利", zone_pos=1)
     card2 = SimpleNamespace(entity_id="31", card_id="GAME_005", cardtype="SPELL", current_cost=0, name="幸运币", zone_pos=2)
@@ -622,13 +622,13 @@ def test_rewind_reset_game_resolves_updated_choice_cards_and_clears_consumed():
     """After Rewind (RESET_GAME), reused entity IDs get their real new CardIDs and do not stall on already_consumed."""
     from types import SimpleNamespace
 
-    from hshelm_operator.core.adapters.legacy.recommendation import adapt_action
-    from hshelm_operator.core.application.consumed_actions import ConsumedActionStore
-    from hshelm_operator.core.application.recommendation_flow import FlowStepStatus, RecommendationFlow
-    from hshelm_operator.core.domain.recommendation import ActionKind, ProposedAction, SlotRef
-    from hshelm_operator.perception import log_op
-    from hshelm_operator.perception.log_state import LogState, update_state
-    from hshelm_operator.perception.strategy import StrategyState
+    from hpc_operator.core.adapters.legacy.recommendation import adapt_action
+    from hpc_operator.core.application.consumed_actions import ConsumedActionStore
+    from hpc_operator.core.application.recommendation_flow import FlowStepStatus, RecommendationFlow
+    from hpc_operator.core.domain.recommendation import ActionKind, ProposedAction, SlotRef
+    from hpc_operator.perception import log_op
+    from hpc_operator.perception.log_state import LogState, update_state
+    from hpc_operator.perception.strategy import StrategyState
 
     # 1) Reproduce exact Hearthstone Rewind Power.log sequence:
     #    - Pre-rewind Discover id=3 with entity 100=CORE_GIL_623, 101=TIME_058, 102=EDR_849

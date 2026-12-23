@@ -117,7 +117,7 @@ function buildWindowsEnvProbeFallback({
     .filter(Boolean)
     .find((p) => existsSync(p)) || null;
   const vendorPilot = projectRoot
-    ? pathMod.join(projectRoot, 'packages', 'hshelm-sim-pilot', 'vendor', 'HearthPilot')
+    ? pathMod.join(projectRoot, 'packages', 'hpc-sim-pilot', 'vendor', 'HearthPilot')
     : '';
   const pilotRoot = projectRoot
     ? (existsSync(vendorPilot)
@@ -359,7 +359,7 @@ function shouldAutoElevateOnWindowsStartup({
   if (platform !== 'win32') return false;
   if (!prefs || prefs.alwaysRunAsAdmin !== true) return false;
   if (Boolean(isAdmin)) return false;
-  if (env && env.HEARTHSTONEHELM_NO_ELEVATE === '1') return false;
+  if (env && env.HEARTHPILOT_CLIENT_NO_ELEVATE === '1') return false;
   if (
     Array.isArray(argv) &&
     (argv.includes('--no-elevate') || argv.includes('--elevated-retry'))

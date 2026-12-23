@@ -10,10 +10,10 @@ _DESKTOP_DIR = Path(__file__).resolve().parents[1]
 _REPO_ROOT = _DESKTOP_DIR.parent
 for _cand in (
     _DESKTOP_DIR,
-    _REPO_ROOT / "packages" / "hshelm-protocol" / "src",
-    _REPO_ROOT / "packages" / "hshelm-operator" / "src",
-    _REPO_ROOT / "packages" / "hshelm-strategies" / "src",
-    _REPO_ROOT / "packages" / "hshelm-sim-pilot" / "src",
+    _REPO_ROOT / "packages" / "hpc-protocol" / "src",
+    _REPO_ROOT / "packages" / "hpc-operator" / "src",
+    _REPO_ROOT / "packages" / "hpc-strategies" / "src",
+    _REPO_ROOT / "packages" / "hpc-sim-pilot" / "src",
 ):
     _s = str(_cand)
     if _cand.is_dir():

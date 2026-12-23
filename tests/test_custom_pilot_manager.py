@@ -9,20 +9,20 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 for cand in (
-    ROOT / "packages" / "hshelm-protocol" / "src",
-    ROOT / "packages" / "hshelm-operator" / "src",
-    ROOT / "packages" / "hshelm-sim-pilot" / "src",
+    ROOT / "packages" / "hpc-protocol" / "src",
+    ROOT / "packages" / "hpc-operator" / "src",
+    ROOT / "packages" / "hpc-sim-pilot" / "src",
 ):
     s = str(cand)
     if cand.is_dir() and s not in sys.path:
         sys.path.insert(0, s)
 
-from hshelm_sim_pilot.custom_pilot import (  # noqa: E402
+from hpc_sim_pilot.custom_pilot import (  # noqa: E402
     CustomPilotManager,
     find_pilot_root_in_dir,
     parse_git_source,
 )
-from hshelm_sim_pilot.training_service import HearthPilotTrainingService  # noqa: E402
+from hpc_sim_pilot.training_service import HearthPilotTrainingService  # noqa: E402
 
 
 def test_parse_git_source_handles_tree_branch_and_rejects_injection():
@@ -126,7 +126,7 @@ def test_single_deck_paired_eval_builds_targeted_job_spec(tmp_path, monkeypatch)
         "device": "cpu",
     }
 
-    import hshelm_sim_pilot.training_service as ts_mod
+    import hpc_sim_pilot.training_service as ts_mod
 
     monkeypatch.setattr(ts_mod, "resolve_hearthpilot_paths", lambda **kwargs: fake_paths)
     monkeypatch.setattr(ts_mod, "DEFAULT_PILOT_ROOT", tmp_path / "pilot")

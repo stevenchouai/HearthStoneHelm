@@ -9,19 +9,19 @@ import time
 import traceback
 from typing import Any, Optional
 
-from hshelm_operator.actuator.arena_runner import (
+from hpc_operator.actuator.arena_runner import (
     ArenaAutomationRunner,
     ArenaRunConfig,
     compute_mana_curve,
     summarize_drafted_deck,
 )
-from hshelm_operator.perception import config as cfg_mod
-from hshelm_operator.perception import hs_logging
-from hshelm_operator.perception.arena_log import ArenaLogTracker, read_arena_deck_from_decks_log
-from hshelm_operator.perception.arena_vision import ArenaVisionPerceiver
-from hshelm_operator.perception.card_catalog import class_label, default_catalog
-from hshelm_operator.runtime import sdk_host
-from hshelm_strategies.arena import default_arena_stats_feed
+from hpc_operator.perception import config as cfg_mod
+from hpc_operator.perception import hs_logging
+from hpc_operator.perception.arena_log import ArenaLogTracker, read_arena_deck_from_decks_log
+from hpc_operator.perception.arena_vision import ArenaVisionPerceiver
+from hpc_operator.perception.card_catalog import class_label, default_catalog
+from hpc_operator.runtime import sdk_host
+from hpc_strategies.arena import default_arena_stats_feed
 
 from . import resident, settings, state
 
@@ -195,7 +195,7 @@ class IdleDraftPreview:
                 backend = getattr(self._vision, "_ocr_backend", None)
                 if backend is None:
                     try:
-                        from hshelm_strategies.hsbox.ocr.paddle_adapter import get_shared_ocr_adapter
+                        from hpc_strategies.hsbox.ocr.paddle_adapter import get_shared_ocr_adapter
                         shared = get_shared_ocr_adapter()
                         if not shared.is_ready():
                             return None
@@ -225,7 +225,7 @@ class IdleDraftPreview:
             self._pending = True
 
         def probe() -> None:
-            from hshelm_operator.actuator import battle_entry
+            from hpc_operator.actuator import battle_entry
 
             observed = None
             try:
@@ -655,7 +655,7 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             and arena_cfg["combat_strategy"] == "hsbox"
             and sys.platform == "win32"
         ):
-            from hshelm_strategies.hsbox.box_api.health import box_queue_gate_error
+            from hpc_strategies.hsbox.box_api.health import box_queue_gate_error
 
             err = box_queue_gate_error(
                 force=True,
@@ -695,7 +695,7 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             logger=lambda lvl, msg: state.log(lvl, msg),
         )
         if not advising_only:
-            from hshelm_operator.actuator import battle_entry
+            from hpc_operator.actuator import battle_entry
             battle_entry.clear_cancel()
         _ARENA_RUNNER = runner
         _ARENA_LAST_ERROR = None
@@ -729,6 +729,39 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         finally:
             if not advising_only:
                 state.stdout_capture_stop()
+                try:
+                    hs_logging.flush_runtime_log()
+                except Exception:
+                    pass
+                snap = runner.snapshot()
+                arena_summary = {
+                    "mode": "arena",
+                    "arena_mode": str(snap.get("arena_mode") or arena_cfg["arena_mode"]),
+                    "draft_source": str(snap.get("draft_source") or arena_cfg["draft_source"]),
+                    "auto_battle": bool(snap.get("auto_battle")),
+                    "picks_made": int(snap.get("picks_made") or 0),
+                    "games": int(snap.get("matches_played") or 0),
+                    "wins": int(snap.get("matches_won") or 0),
+                    "arena_wins": int(snap.get("arena_wins") or 0),
+                    "arena_losses": int(snap.get("arena_losses") or 0),
+                    "stopped_reason": str(snap.get("stopped_reason") or ""),
+                }
+                state.log(
+                    "SYS",
+                    f"[竞技场] 会话结束：选牌 {arena_summary['picks_made']} 次，"
+                    f"对局 {arena_summary['games']} 场（胜 {arena_summary['wins']} 场，"
+                    f"当前轮次 {arena_summary['arena_wins']}胜{arena_summary['arena_losses']}负）。",
+                )
+                state.flush_battle_blocks()
+                try:
+                    from hpc_operator.core.bootstrap.logging_setup import get_runtime
+
+                    get_runtime(state.ROOT).end_session(
+                        reason=arena_summary["stopped_reason"] or "stopped",
+                        summary=arena_summary,
+                    )
+                except Exception:
+                    pass
             with _ARENA_LOCK:
                 _ARENA_THREAD = None
                 _ARENA_STARTING = False
@@ -741,6 +774,7 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
                     pass
 
     captured = False
+    session_started = False
     try:
         _ensure_stats_warmed_async()
         if not state.CTRL.hotkey_registered:
@@ -749,6 +783,29 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             resident.note_automation_started()
             settings.stop_calibration()
             state.ensure_macos_awake()
+            try:
+                hs_logging.configure_logging()
+            except Exception:
+                pass
+            session_stamp = state.begin_battle_session()
+            session_started = True
+            try:
+                from hpc_operator.core.adapters.diag import context as _diag_ctx
+
+                _diag_ctx.set(
+                    strategy=f"arena:{arena_cfg['combat_strategy']}",
+                    box_mode="dom" if cfg_mod.box_dom_settings().get("enabled") else "ocr",
+                )
+            except Exception:
+                pass
+            state.log(
+                "SYS",
+                f"[竞技场] 会话启动（{session_stamp or 'arena'}）："
+                f"模式={'地下' if arena_cfg['arena_mode'] == 'underground' else '普通'}，"
+                f"选牌={arena_cfg['draft_source']}，"
+                f"自动对战={'开' if arena_cfg['auto_battle'] else '关'}，"
+                f"自动入场={'开' if arena_cfg['auto_new_ticket'] else '关'}。",
+            )
             state.stdout_capture_start()
             captured = True
         t = threading.Thread(target=_worker, name="hs-arena", daemon=True)
@@ -758,6 +815,17 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     except Exception as exc:
         if captured:
             state.stdout_capture_stop()
+        if session_started:
+            state.flush_battle_blocks()
+            try:
+                from hpc_operator.core.bootstrap.logging_setup import get_runtime
+
+                get_runtime(state.ROOT).end_session(
+                    reason="start_failed",
+                    summary={"mode": "arena", "error": str(exc)},
+                )
+            except Exception:
+                pass
         with _ARENA_LOCK:
             _ARENA_THREAD = None
             _ARENA_RUNNER = None
@@ -817,7 +885,7 @@ def _interrupt_arena_runner(runner: ArenaAutomationRunner, *, reason: str) -> No
         state.log("WARN", f"竞技场战斗停止信号发送失败：{exc}")
     if not runner.config.advising_only:
         try:
-            battle_entry = sys.modules.get("hshelm_operator.actuator.battle_entry")
+            battle_entry = sys.modules.get("hpc_operator.actuator.battle_entry")
             if battle_entry is not None:
                 battle_entry.request_cancel()
         except Exception as exc:

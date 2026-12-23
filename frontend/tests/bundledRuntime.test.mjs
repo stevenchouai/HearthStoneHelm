@@ -22,7 +22,7 @@ for (const platform of ['darwin', 'win32']) {
     assert.equal(env.PYTHONNOUSERSITE, '1');
     assert.ok(!env.PYTHONHOME && !env.VIRTUAL_ENV);
     assert.ok(!env.PYTHONPATH.includes('bad'));
-    assert.ok(env.PYTHONPATH.includes(p.join(project, 'packages/hshelm-operator/src')));
+    assert.ok(env.PYTHONPATH.includes(p.join(project, 'packages/hpc-operator/src')));
     if (win) {      assert.equal(env.HS_OCR_MODEL_ROOT, p.join(runtime, 'ocr'));      assert.equal(env.NO_ALBUMENTATIONS_UPDATE, '1');    }
   });
 }

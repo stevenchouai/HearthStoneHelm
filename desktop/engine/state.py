@@ -17,12 +17,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from hshelm_operator.core.log_tail import bounded_log_text, log_page
-from hshelm_operator.paths import resolve_project_root, resolve_runtime_dir
-from hshelm_operator.perception import config as cfg_mod
-from hshelm_operator.perception import hs_logging, version
-from hshelm_operator.telemetry import action_feed, battle_record
-from hshelm_operator.telemetry.log_classifier import classify_log_entry
+from hpc_operator.core.log_tail import bounded_log_text, log_page
+from hpc_operator.paths import resolve_project_root, resolve_runtime_dir
+from hpc_operator.perception import config as cfg_mod
+from hpc_operator.perception import hs_logging, version
+from hpc_operator.telemetry import action_feed, battle_record
+from hpc_operator.telemetry.log_classifier import classify_log_entry
 
 REPO_ROOT = resolve_project_root()
 ROOT = resolve_runtime_dir()
@@ -295,11 +295,20 @@ def begin_battle_session() -> str:
     except Exception:
         pass
     try:
-        from hshelm_operator.core.bootstrap.logging_setup import get_runtime
+        from hpc_operator.core.bootstrap.logging_setup import get_runtime
 
         rt = get_runtime(ROOT)
         rt.configure(app_label=_APP_LABEL, install_hooks=True)
         rt.start_session(stamp or datetime.now().strftime("%Y%m%d_%H%M%S"))
+    except Exception:
+        pass
+    try:
+        threading.Thread(
+            target=run_log_cleanup,
+            kwargs={"force": False},
+            name="hs-log-cleanup",
+            daemon=True,
+        ).start()
     except Exception:
         pass
     return stamp or ""
@@ -326,7 +335,7 @@ def _record_battle(level: str, msg: str) -> None:
             _battle_ctx["turn"] = info.get("turn")
             flush_battle_blocks()
             try:
-                from hshelm_operator.core.adapters.diag import context as _diag_ctx
+                from hpc_operator.core.adapters.diag import context as _diag_ctx
 
                 _diag_ctx.bind_turn(info.get("turn"))
             except Exception:
@@ -334,7 +343,7 @@ def _record_battle(level: str, msg: str) -> None:
         elif kind == "phase":
             _battle_ctx["phase"] = info.get("phase")
             try:
-                from hshelm_operator.core.adapters.diag import context as _diag_ctx
+                from hpc_operator.core.adapters.diag import context as _diag_ctx
 
                 _diag_ctx.bind_phase(info.get("phase") or "")
             except Exception:
@@ -343,7 +352,7 @@ def _record_battle(level: str, msg: str) -> None:
             _battle_ctx["instruction"] = info.get("instruction")
             _battle_ctx["raw"] = []
             try:
-                from hshelm_operator.core.adapters.diag import context as _diag_ctx
+                from hpc_operator.core.adapters.diag import context as _diag_ctx
 
                 _diag_ctx.bind_instruction(info.get("instruction") or "", [])
             except Exception:
@@ -354,13 +363,13 @@ def _record_battle(level: str, msg: str) -> None:
             if text and text not in raw:
                 raw.append(text)
             try:
-                from hshelm_operator.core.adapters.diag import context as _diag_ctx
+                from hpc_operator.core.adapters.diag import context as _diag_ctx
 
                 _diag_ctx.bind_instruction(_battle_ctx.get("instruction") or "", raw)
             except Exception:
                 pass
         try:
-            from hshelm_operator.core.bootstrap.logging_setup import get_runtime
+            from hpc_operator.core.bootstrap.logging_setup import get_runtime
 
             get_runtime(ROOT).ingest(level, msg)
         except Exception:
@@ -381,6 +390,54 @@ LOG_TRIM_MIN_INTERVAL = 60.0
 LOG_TRIM_KEEP_BYTES = 512 * 1024
 _log_trim_lock = threading.Lock()
 _log_trim_at = [0.0]
+
+LOG_CLEANUP_MIN_INTERVAL = 6 * 3600.0
+_log_cleanup_lock = threading.Lock()
+_log_cleanup_at = [0.0]
+
+
+def run_log_cleanup(log_root: str = "", *, force: bool = False) -> dict[str, Any]:
+    """Run safe cross-session retention for app logs & old Hearthstone sessions (throttled every 6h)."""
+    now = time.time()
+    with _log_cleanup_lock:
+        if not force and (now - _log_cleanup_at[0]) < LOG_CLEANUP_MIN_INTERVAL:
+            return {"skipped": True, "total_freed_bytes": 0, "total_removed_items": 0}
+        _log_cleanup_at[0] = now
+
+    hs_root = str(log_root or "").strip()
+    if not hs_root:
+        try:
+            hs_root = str(load_config().get("log_root") or "").strip()
+        except Exception:
+            hs_root = ""
+    try:
+        from hpc_operator.perception.log_cleanup import run_log_retention
+
+        res = run_log_retention(
+            LOG_DIR,
+            hs_root or None,
+            active_session=battle_record.session_stamp(),
+            now=now,
+        )
+    except Exception as exc:
+        return {"error": str(exc), "total_freed_bytes": 0, "total_removed_items": 0}
+
+    freed = int(res.get("total_freed_bytes") or 0)
+    removed = int(res.get("total_removed_items") or 0)
+    if removed > 0 or freed > 0:
+        app_cnt = int((res.get("app") or {}).get("removed_files", 0)) + int(
+            (res.get("app") or {}).get("removed_dirs", 0)
+        )
+        hs_cnt = int((res.get("hearthstone") or {}).get("removed_dirs", 0))
+        freed_mb = freed / (1024.0 * 1024.0)
+        parts = []
+        if app_cnt > 0:
+            parts.append(f"HPC 历史日志 {app_cnt} 项")
+        if hs_cnt > 0:
+            parts.append(f"炉石旧会话目录 {hs_cnt} 个")
+        detail = "、".join(parts) or f"{removed} 项"
+        log("SYS", f"[日志清理] 已自动清理{detail}，释放 {freed_mb:.1f} MB 磁盘空间。")
+    return res
 
 
 def _trim_runtime_log(path: Path, now: float) -> bool:
@@ -457,7 +514,7 @@ class _TeeStream:
 
     def __init__(self, original: Any) -> None:
         self._original = original
-        self._echo_original = os.environ.get("HEARTHSTONEHELM_NO_STDOUT_ECHO") != "1"
+        self._echo_original = os.environ.get("HEARTHPILOT_CLIENT_NO_STDOUT_ECHO") != "1"
 
     def write(self, text: str) -> int:
         if self._echo_original and self._original is not None:
@@ -686,14 +743,14 @@ def save_config_keys(patch: dict[str, Any]) -> dict[str, Any]:
 
 def apply_constants(name: str, log_root: str) -> None:
     """Propagate active BattleTag and Logs dir into operator constants and live LogState."""
-    from hshelm_operator.actuator.constants import constants as cc
+    from hpc_operator.actuator.constants import constants as cc
 
     if name:
         cc.YOUR_NAME = name
     if log_root:
         cc.HEARTHSTONE_LOG_ROOT = log_root
     try:
-        from hshelm_operator.perception import log_op, log_state
+        from hpc_operator.perception import log_op, log_state
 
         log_op.HEARTHSTONE_LOG_ROOT = cc.HEARTHSTONE_LOG_ROOT
         log_state.HEARTHSTONE_LOG_ROOT = cc.HEARTHSTONE_LOG_ROOT
@@ -705,7 +762,7 @@ def apply_constants(name: str, log_root: str) -> None:
         CTRL.fsm.log_state.HEARTHSTONE_LOG_ROOT = cc.HEARTHSTONE_LOG_ROOT
         CTRL.fsm.log_state.MY_NAME = cc.YOUR_NAME
     else:
-        loaded_fsm = sys.modules.get("hshelm_operator.actuator.fsm_action")
+        loaded_fsm = sys.modules.get("hpc_operator.actuator.fsm_action")
         if loaded_fsm is not None:
             loaded_fsm.HEARTHSTONE_LOG_ROOT = cc.HEARTHSTONE_LOG_ROOT
             if getattr(loaded_fsm, "log_state", None) is not None:

@@ -14,15 +14,15 @@ from torch.export import Dim, export as torch_export, save as export_save
 
 ROOT = Path(__file__).resolve().parents[1]
 for cand in (
-    ROOT / "packages" / "hshelm-protocol" / "src",
-    ROOT / "packages" / "hshelm-operator" / "src",
-    ROOT / "packages" / "hshelm-sim-pilot" / "src",
+    ROOT / "packages" / "hpc-protocol" / "src",
+    ROOT / "packages" / "hpc-operator" / "src",
+    ROOT / "packages" / "hpc-sim-pilot" / "src",
 ):
     s = str(cand)
     if cand.is_dir() and s not in sys.path:
         sys.path.insert(0, s)
 
-from hshelm_sim_pilot.portable_model import (  # noqa: E402
+from hpc_sim_pilot.portable_model import (  # noqa: E402
     PORTABLE_FORMAT_VERSION,
     PORTABLE_MANIFEST_FILENAME,
     is_portable_model_path,
@@ -30,7 +30,7 @@ from hshelm_sim_pilot.portable_model import (  # noqa: E402
     load_portable_model,
     validate_portable_model,
 )
-from hshelm_sim_pilot.training_service import HearthPilotTrainingService  # noqa: E402
+from hpc_sim_pilot.training_service import HearthPilotTrainingService  # noqa: E402
 
 
 class _TinyPV(nn.Module):

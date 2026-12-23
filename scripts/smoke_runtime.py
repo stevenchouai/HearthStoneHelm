@@ -12,7 +12,7 @@ def offline(event, args):
 
 def smoke():
     sys.addaudithook(offline)
-    runtime = Path(os.environ["HSHELM_RUNTIME"]).resolve()
+    runtime = Path(os.environ["HPC_RUNTIME"]).resolve()
     assert Path(sys.executable).resolve().is_relative_to(runtime)
     import cv2
     import torch
@@ -20,8 +20,8 @@ def smoke():
     import numpy
     import env_bootstrap
     from engine import rpc_server
-    from hshelm_sim_pilot.planner import HearthPilotPlanner, resolve_hearthpilot_paths
-    from hshelm_sim_pilot.sim_env import HearthstoneSimEnv
+    from hpc_sim_pilot.planner import HearthPilotPlanner, resolve_hearthpilot_paths
+    from hpc_sim_pilot.sim_env import HearthstoneSimEnv
 
     assert rpc_server.dispatch_request("GET", "/api/version")[1] == 200
     assert rpc_server.dispatch_request("POST", "/api/env/install")[1] == 409
@@ -33,7 +33,7 @@ def smoke():
     if sys.platform == "win32":
         import win32gui
         import pip
-        from hshelm_strategies.hsbox.ocr.paddle_adapter import PaddleOcrAdapter
+        from hpc_strategies.hsbox.ocr.paddle_adapter import PaddleOcrAdapter
 
         from cuda_runtime import TORCH
         assert torch.__version__.split("+")[0] == TORCH, "Update the optional CUDA wheel alongside the CPU wheel"

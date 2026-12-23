@@ -7,17 +7,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 for cand in (
     ROOT / "desktop",
-    ROOT / "packages" / "hshelm-protocol" / "src",
-    ROOT / "packages" / "hshelm-operator" / "src",
-    ROOT / "packages" / "hshelm-strategies" / "src",
-    ROOT / "packages" / "hshelm-sim-pilot" / "src",
+    ROOT / "packages" / "hpc-protocol" / "src",
+    ROOT / "packages" / "hpc-operator" / "src",
+    ROOT / "packages" / "hpc-strategies" / "src",
+    ROOT / "packages" / "hpc-sim-pilot" / "src",
 ):
     s = str(cand)
     if cand.is_dir() and s not in sys.path:
         sys.path.insert(0, s)
 
 from engine import settings, state  # noqa: E402
-from hshelm_operator.perception import config as cfg_mod  # noqa: E402
+from hpc_operator.perception import config as cfg_mod  # noqa: E402
 
 
 def _make_fake_fork(root: Path) -> Path:

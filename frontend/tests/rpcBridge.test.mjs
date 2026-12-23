@@ -27,7 +27,7 @@ test('RpcBridge spawns portless Python rpc_server.py and handles concurrent NDJS
     t.skip('No .venv Python found');
     return;
   }
-  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hshelm-rpc-bridge-'));
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hpc-rpc-bridge-'));
   const bridge = new RpcBridge();
   try {
     const info = await bridge.start({
@@ -36,8 +36,8 @@ test('RpcBridge spawns portless Python rpc_server.py and handles concurrent NDJS
       args: [path.join(REPO_ROOT, 'desktop', 'engine', 'rpc_server.py'), '--no-autostart'],
       env: {
         ...process.env,
-        HSHELM_HOME: tmpHome,
-        HSHELM_PROJECT_ROOT: REPO_ROOT,
+        HPC_HOME: tmpHome,
+        HPC_PROJECT_ROOT: REPO_ROOT,
         PYTHONUTF8: '1',
       },
       timeoutMs: 20000,

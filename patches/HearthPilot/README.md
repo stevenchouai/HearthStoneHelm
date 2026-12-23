@@ -1,8 +1,8 @@
 # `patches/HearthPilot/`
 
-本目录用于存放针对 `packages/hshelm-sim-pilot/vendor/HearthPilot/` 上游 Git Submodule 的本地补丁队列（`0001-*.patch`、`0002-*.patch` …）。
+本目录用于存放针对 `packages/hpc-sim-pilot/vendor/HearthPilot/` 上游 Git Submodule 的本地补丁队列（`0001-*.patch`、`0002-*.patch` …）。
 
-> 当前补丁队列为空：`packages/hshelm-sim-pilot/vendor/HearthPilot/` 保持 **100% 纯净上游代码**（原先针对旧款 NVIDIA 显卡的 `--no-bf16` 兼容逻辑已上浮至 `packages/hshelm-sim-pilot/src/hshelm_sim_pilot/planner.py`）。
+> 当前补丁队列为空：`packages/hpc-sim-pilot/vendor/HearthPilot/` 保持 **100% 纯净上游代码**（原先针对旧款 NVIDIA 显卡的 `--no-bf16` 兼容逻辑已上浮至 `packages/hpc-sim-pilot/src/hpc_sim_pilot/planner.py`）。
 
 ## 常用工作流
 
@@ -13,8 +13,8 @@
    ```
 
 2. **需要临时给 `HearthPilot` 打补丁时**
-   - 直接在 `packages/hshelm-sim-pilot/vendor/HearthPilot/` 内修改并自测；
-   - 运行导出命令，将 `git -C packages/hshelm-sim-pilot/vendor/HearthPilot diff` 自动保存为带序号的补丁文件：
+   - 直接在 `packages/hpc-sim-pilot/vendor/HearthPilot/` 内修改并自测；
+   - 运行导出命令，将 `git -C packages/hpc-sim-pilot/vendor/HearthPilot diff` 自动保存为带序号的补丁文件：
      ```bash
      make export-pilot-patch NAME=fix-something
      # 生成 patches/HearthPilot/0001-fix-something.patch

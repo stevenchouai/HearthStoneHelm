@@ -11,8 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from hshelm_operator.perception import config as cfg_mod
-from hshelm_operator.perception import hs_logging
+from hpc_operator.perception import config as cfg_mod
+from hpc_operator.perception import hs_logging
 
 from . import state
 
@@ -76,7 +76,7 @@ def _running_as_console() -> bool:
 
 
 def _intent_module():
-    from hshelm_operator.guardian.safety import resident_intent
+    from hpc_operator.guardian.safety import resident_intent
 
     return resident_intent
 
@@ -210,7 +210,7 @@ def set_arm_pending(pending: bool) -> None:
 
 
 def _monitor():
-    from hshelm_operator.guardian.safety.hearthstone_liveness import default_monitor
+    from hpc_operator.guardian.safety.hearthstone_liveness import default_monitor
 
     return default_monitor()
 
@@ -260,7 +260,7 @@ def _fsm():
     if state.CTRL.fsm is not None:
         return state.CTRL.fsm
     try:
-        from hshelm_operator.actuator import fsm_action
+        from hpc_operator.actuator import fsm_action
 
         return fsm_action
     except Exception:
@@ -400,7 +400,7 @@ def note_recovery_failure(reason: str = "", detail: str = "") -> int:
 # ---------------------------------------------------------------- Guards & Lifecycle
 def user_stop_reason() -> Optional[str]:
     try:
-        from hshelm_operator.actuator import battle_entry
+        from hpc_operator.actuator import battle_entry
 
         if battle_entry.is_cancelled():
             return "cancelled"
@@ -418,7 +418,7 @@ def user_stop_reason() -> Optional[str]:
 
 def stop_reason() -> Optional[str]:
     try:
-        from hshelm_operator.actuator import battle_entry
+        from hpc_operator.actuator import battle_entry
 
         if battle_entry.is_cancelled():
             return "cancelled"
@@ -507,7 +507,7 @@ def supervisor():
         if RESIDENT is not None:
             return RESIDENT
         try:
-            from hshelm_operator.guardian.safety.resident_supervisor import ResidentSupervisor
+            from hpc_operator.guardian.safety.resident_supervisor import ResidentSupervisor
         except Exception as exc:
             state.log("WARN", f"常驻判定模块不可用：{exc}")
             return None
@@ -575,8 +575,8 @@ def ensure_box_ready(*, force_restart: bool = False) -> tuple[bool, str]:
     if sys.platform != "win32" or not cfg_mod.uses_box_ai():
         return True, ""
     try:
-        from hshelm_strategies.hsbox.box_api.health import box_health
-        from hshelm_strategies.hsbox.box_api.launcher import box_runtime_status, launch_box_for_mode
+        from hpc_strategies.hsbox.box_api.health import box_health
+        from hpc_strategies.hsbox.box_api.launcher import box_runtime_status, launch_box_for_mode
     except Exception as exc:
         return False, f"无法加载盒子启动模块：{exc}"
 
@@ -713,7 +713,7 @@ def _select_mode_with_retry(mode: str) -> dict[str, Any]:
 
 def _select_deck_with_retry(deck_index: int) -> dict[str, Any]:
     try:
-        from hshelm_operator.actuator import battle_entry
+        from hpc_operator.actuator import battle_entry
     except Exception as exc:
         return {"ok": False, "error": f"battle_entry 不可用：{exc}"}
     result: dict[str, Any] = {"ok": False, "error": "选卡组失败"}
@@ -734,7 +734,7 @@ def _launch_hearthstone() -> bool:
     from . import automation
 
     try:
-        from hshelm_operator.guardian import hs_restart
+        from hpc_operator.guardian import hs_restart
 
         cfg = state.load_config()
         info = hs_restart.resolve_paths((cfg.get("log_root") or "").strip())
@@ -771,7 +771,7 @@ def _arm_worker(cfg: dict[str, Any]) -> bool:
         ok = False
         label = arm_label()
         try:
-            from hshelm_operator.actuator import battle_entry
+            from hpc_operator.actuator import battle_entry
 
             battle_entry.clear_cancel()
             if not automation.hearthstone_window_ready():
@@ -924,7 +924,7 @@ def _recover_worker(cfg: dict[str, Any], reason: str) -> bool:
         reason = str(reason or "resident")
         state.log("SYS", f"常驻：检测到异常（{reason}），开始自动恢复……")
         try:
-            from hshelm_operator.actuator import battle_entry
+            from hpc_operator.actuator import battle_entry
 
             battle_entry.clear_cancel()
             stop = stop_reason()
@@ -1181,7 +1181,7 @@ def resume_after_restart() -> bool:
         state.log("WARN", f"手动重启被用户取消/停止（{stop}），常驻保持暂停。")
         return False
     try:
-        from hshelm_operator.actuator import battle_entry
+        from hpc_operator.actuator import battle_entry
 
         battle_entry.clear_cancel()
     except Exception:
@@ -1313,7 +1313,7 @@ def api_resident(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             with state.RESTART_LOCK:
                 recovering = bool(state.RESTART_STATE.get("running"))
             if recovering or _RESIDENT_ARM_RUNNING:
-                from hshelm_operator.actuator import battle_entry
+                from hpc_operator.actuator import battle_entry
 
                 battle_entry.request_cancel()
         except Exception:

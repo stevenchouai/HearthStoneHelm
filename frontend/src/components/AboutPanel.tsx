@@ -91,7 +91,7 @@ export const AboutPanel: React.FC = () => {
                 type="secondary"
                 style={{ marginTop: 10, marginBottom: 0, fontSize: 13.5, lineHeight: 1.75 }}
               >
-                <Text strong>HearthPilot-Client</Text>（简称 <Text code>HPC</Text>，原名 <Text code>HearthStoneHelm</Text>，旧仓库链接自动重定向索引至此）是围绕上游开源项目 <Text strong>HearthPilot</Text> 构建的<Text strong>第三方非官方桌面学习客户端</Text>，由作者纯粹出于学习{' '}
+                <Text strong>HearthPilot-Client</Text>（简称 <Text code>HPC</Text>）是围绕上游开源项目 <Text strong>HearthPilot</Text> 构建的<Text strong>第三方非官方桌面学习客户端</Text>，由作者纯粹出于学习{' '}
                 <Text strong>AI（人工智能）、机器学习（PyTorch 强化学习与神经搜索）、Python 工程与 Electron 跨平台桌面技术</Text>{' '}
                 的目的而构建，仅限个人技术学习与开源研究交流。本项目永久完全免费，
                 <Text strong>不接受任何形式的金钱、付费或赞赏/打赏</Text>；如果其中的离线模拟训练、模型工程或桌面端架构对你的学习有启发，欢迎在

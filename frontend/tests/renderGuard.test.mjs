@@ -19,7 +19,7 @@ test('shouldDisableHardwareAcceleration honors CLI flags, env var, and persisted
   assert.equal(shouldDisableHardwareAcceleration({ argv: ['--disable-gpu'], env: {}, prefs: {} }), true);
   assert.equal(shouldDisableHardwareAcceleration({ argv: ['--software-render'], env: {}, prefs: {} }), true);
   assert.equal(
-    shouldDisableHardwareAcceleration({ argv: [], env: { HEARTHSTONEHELM_DISABLE_GPU: '1' }, prefs: {} }),
+    shouldDisableHardwareAcceleration({ argv: [], env: { HEARTHPILOT_CLIENT_DISABLE_GPU: '1' }, prefs: {} }),
     true
   );
   assert.equal(

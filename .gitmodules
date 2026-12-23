@@ -1,3 +1,3 @@
 [submodule "HearthPilot"]
-	path = packages/hshelm-sim-pilot/vendor/HearthPilot
+	path = packages/hpc-sim-pilot/vendor/HearthPilot
 	url = https://github.com/AmazingAmbudance/HearthPilot.git

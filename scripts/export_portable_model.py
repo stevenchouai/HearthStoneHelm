@@ -20,15 +20,15 @@ import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for cand in (
-    REPO_ROOT / "packages" / "hshelm-protocol" / "src",
-    REPO_ROOT / "packages" / "hshelm-operator" / "src",
-    REPO_ROOT / "packages" / "hshelm-sim-pilot" / "src",
+    REPO_ROOT / "packages" / "hpc-protocol" / "src",
+    REPO_ROOT / "packages" / "hpc-operator" / "src",
+    REPO_ROOT / "packages" / "hpc-sim-pilot" / "src",
 ):
     s = str(cand)
     if cand.is_dir() and s not in sys.path:
         sys.path.insert(0, s)
 
-from hshelm_sim_pilot.portable_model import export_portable_model
+from hpc_sim_pilot.portable_model import export_portable_model
 
 
 def main() -> int:

@@ -41,7 +41,7 @@ jobs:
       - name: Sync Python dependencies & run pytest
         run: |
           uv sync --frozen
-          uv run pytest packages/hshelm-protocol/tests packages/hshelm-strategies/tests packages/hshelm-sim-pilot/tests packages/hshelm-operator/tests packages/hshelm-strategy-template/tests tests -q
+          uv run pytest packages/hpc-protocol/tests packages/hpc-strategies/tests packages/hpc-sim-pilot/tests packages/hpc-operator/tests packages/hpc-strategy-template/tests tests -q
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
@@ -77,13 +77,13 @@ jobs:
           python-version: "3.12"
       - run: uv sync --frozen --group pilot
       - run: uv run --no-sync python scripts/apply_patches.py apply
-      - run: uv run --no-sync pytest packages/hshelm-protocol/tests packages/hshelm-strategies/tests packages/hshelm-sim-pilot/tests packages/hshelm-operator/tests packages/hshelm-strategy-template/tests tests -q
+      - run: uv run --no-sync pytest packages/hpc-protocol/tests packages/hpc-strategies/tests packages/hpc-sim-pilot/tests packages/hpc-operator/tests packages/hpc-strategy-template/tests tests -q
       - run: uv run --no-sync python scripts/env_bootstrap.py --probe-json
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - run: dotnet build packages/hshelm-sim-pilot/vendor/HearthPilot/exp/Experiment.csproj -c Release
-      - run: dotnet build packages/hshelm-sim-pilot/dotnet/HsHelmSimHost.csproj -c Release
+      - run: dotnet build packages/hpc-sim-pilot/vendor/HearthPilot/exp/Experiment.csproj -c Release
+      - run: dotnet build packages/hpc-sim-pilot/dotnet/HpcSimHost.csproj -c Release
       - uses: pnpm/action-setup@v4
         with:
           version: 8

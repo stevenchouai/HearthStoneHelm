@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hpc-strategies"
+version = "0.2.0"
+description = "GPL-3.0 non-neural strategy baselines, Arena statistical draft scorer, and migrated upstream adapter references for offline card-game AI research"
+readme = "README.md"
+license = { text = "GPL-3.0-only" }
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "hpc-protocol",
+    "psutil>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

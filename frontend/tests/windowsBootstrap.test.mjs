@@ -28,7 +28,7 @@ test('isWindowsStorePythonAlias detects WindowsApps python stubs regardless of s
     false
   );
   assert.equal(
-    isWindowsStorePythonAlias('D:\\HearthStoneHelm\\.venv\\Scripts\\python.exe'),
+    isWindowsStorePythonAlias('D:\\HearthPilot-Client\\.venv\\Scripts\\python.exe'),
     false
   );
 });
@@ -77,7 +77,7 @@ test('findWindowsUv discovers uv in .local/bin, .cargo/bin, WinGet Links, and PA
 
 test('buildWindowsEnvProbeFallback reports pending components cleanly on a virgin Windows PC', () => {
   const res = buildWindowsEnvProbeFallback({
-    projectRoot: 'C:\\Users\\Alice\\AppData\\Roaming\\hearthstonehelm-desktop\\runtime-workspace',
+    projectRoot: 'C:\\Users\\Alice\\AppData\\Roaming\\hearthpilot-client-desktop\\runtime-workspace',
     homeDir: 'C:\\Users\\Alice',
     env: { LOCALAPPDATA: 'C:\\Users\\Alice\\AppData\\Local', ProgramFiles: 'C:\\Program Files', Path: '' },
     existsSync: () => false,

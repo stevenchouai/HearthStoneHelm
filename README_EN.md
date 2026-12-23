@@ -24,7 +24,7 @@
 > **Important Notice · Project Scope, Code Provenance & Legal Disclaimer (Please Read Carefully)**
 >
 > 1. **Strictly for Personal Technology Learning**: The author created this repository solely for personal learning and open-source study of **AI, Machine Learning (PyTorch deep learning / reinforcement learning & neural search), Python engineering, and cross-platform Electron desktop development**.
-> 2. **Operation-Layer Provenance (Important Notice)**: The author's own study and engineering focus is strictly on the offline simulator wrapper (`hshelm-sim-pilot`), local training & mirrored paired-evaluation workbench, zero-source `.pt2` model export, MIT-licensed policy research protocol (`hshelm-protocol`), and portless Electron desktop shell. **All operation-layer and UI-interaction code in this repository (`packages/hshelm-operator/` and related external adapters) is ported and assembled from predecessor open-source projects ([`hslegend-arriver`](https://gitee.com/donaldyip/hslegend-arriver), `HSArriver-Moyu`, and `AutoHS`)—the author did NOT write or produce original game operation-layer code**, and keeps it solely for architectural study, read-only `Power.log` state-machine parsing, and offline replay verification (`scripts/replay_pilot.py`).
+> 2. **Operation-Layer Provenance (Important Notice)**: The author's own study and engineering focus is strictly on the offline simulator wrapper (`hpc-sim-pilot`), local training & mirrored paired-evaluation workbench, zero-source `.pt2` model export, MIT-licensed policy research protocol (`hpc-protocol`), and portless Electron desktop shell. **All operation-layer and UI-interaction code in this repository (`packages/hpc-operator/` and related external adapters) is ported and assembled from predecessor open-source projects ([`hslegend-arriver`](https://gitee.com/donaldyip/hslegend-arriver), `HSArriver-Moyu`, and `AutoHS`)—the author did NOT write or produce original game operation-layer code**, and keeps it solely for architectural study, read-only `Power.log` state-machine parsing, and offline replay verification (`scripts/replay_pilot.py`).
 > 3. **Permanently Free · No Money, Paid Services, Sponsorships, or Donations Accepted (Important Notice)**: This project is 100% free and open source. **The author does NOT accept any form of money, paid customization, donations, tips, paid groups, sponsorships, or commercial engagements.** Any channel charging fees or selling services under this project's name is unauthorized and fraudulent.
 > 4. **No Commercial or ToS-Violating Use**: This project does not modify, inject into, or reverse-engineer game client memory or network protocols. **Any commercial use, paid boosting/leveling service, mass deployment, or activity violating the *Hearthstone* / Blizzard / NetEase EULA or third-party software terms is strictly prohibited.** This project neither encourages nor supports online ranked rule violations.
 > 5. **User Responsibility & Rights-Holder Contact**: Users bear sole responsibility for how they use the source code; the author and contributors accept no liability for any direct or indirect consequences. If any rights holder believes content in this repository is inappropriate, please open a GitHub Issue and we will promptly cooperate to modify or remove the relevant module. If you do not agree with these terms, please stop cloning, compiling, or studying this project and delete local copies.
@@ -41,7 +41,7 @@ Key study and engineering topics covered in this workspace:
 - **Same-Seed Mirrored Paired Evaluation**: Eliminates draw-order variance by running baseline and candidate models across identical seeds with swapped first/second player turns (40–500 simulated games), reporting net win-rate delta (`pp`), McNemar significance `p`-values, going-first/second splits, and learning curves for both full-pool and single-deck ablations.
 - **Model Engineering & Zero-Source Portable Graphs (`.pt2`)**: Includes a PyTorch 2 `torch.export` packaging and numerical parity verifier (`scripts/export_portable_model.py`) for exporting modified Python neural networks as standalone `.pt2` inference graphs, alongside isolated management for experimental community `HearthPilot` branches (`.zip` or Git) without overwriting the built-in baseline.
 - **Arena Experiment Workbench (Statistical Draft Scoring & Read-Only Overlay)**: Inspired by [`HdtArenaHelper`](https://github.com/dokson/HdtArenaHelper), implements an Arena draft scoring engine backed by public HSReplay statistics with **Bayesian win-rate shrinkage, L2 ridge-regression calibration (`fit_ridge.py`), mana-curve adjustments, tribe/mechanic synergy bonuses, and legendary package (1+3) evaluation**; provides a pixel-aligned cross-platform read-only draft overlay with live `Arena.log` deck/curve synchronization, plus an optional Windows external-adapter (NetEase Box DOM) comparison mode with strict ticket/gold safety gates (Runestones strictly prohibited).
-- **MIT Open Policy Research Protocol (`hshelm-protocol`)**: Enables ML and algorithm learners to test pure-Python heuristic search, MCTS, RL services, or LLM HTTP endpoints without PyTorch or `.NET` boilerplate via [`packages/hshelm-strategy-template`](packages/hshelm-strategy-template) and run offline head-to-head simulator benchmarks with `eval_sim.py`.
+- **MIT Open Policy Research Protocol (`hpc-protocol`)**: Enables ML and algorithm learners to test pure-Python heuristic search, MCTS, RL services, or LLM HTTP endpoints without PyTorch or `.NET` boilerplate via [`packages/hpc-strategy-template`](packages/hpc-strategy-template) and run offline head-to-head simulator benchmarks with `eval_sim.py`.
 - **Cross-Platform Desktop Engineering & Portless IPC**: Demonstrates Electron 34 + React 18 + Ant Design 5 communicating with an embedded Python 3.12 / `.NET 10` backend purely over stdio NDJSON JSON-RPC (zero local network ports), paired with renderer crash diagnostics (`render-guard.cjs`) and atomic concurrent SQLite configuration storage.
 - **Read-Only Log State Machine & Offline Replay (Ported from `hslegend-arriver`)**: Refactors community-originated `Power.log` / `Decks.log` incremental state tracking and read-only HUD visualization for offline replay verification (`scripts/replay_pilot.py`) and study of complex game-log events (Discover, Choose One, `RESET_GAME` timeline reconstruction).
 
@@ -102,13 +102,13 @@ Run inference replay, offline simulator evaluation, and regression tests directl
 uv run python scripts/replay_pilot.py
 
 # Benchmark the MIT strategy template inside the real offline FasterStone simulator
-uv run python packages/hshelm-strategy-template/eval_sim.py --deck1 打脸法 --deck2 艾雅贼 --seeds 10
+uv run python packages/hpc-strategy-template/eval_sim.py --deck1 打脸法 --deck2 艾雅贼 --seeds 10
 
 # Run full Python regression suite + frontend/Electron unit tests + UI build check
 make test
 
 # Run environment & dependency diagnostics
-uv run python -m hshelm_operator.guardian.selfcheck
+uv run python -m hpc_operator.guardian.selfcheck
 ```
 
 ### 3. Local Training, Paired Evaluation & Experimental Model Branches
@@ -125,7 +125,7 @@ Open the **Model Training** view in the desktop workbench (on macOS, select **Tr
 
 Open **AI Evaluation Workbench → Arena** to explore Arena draft scoring models and cross-platform overlay geometry:
 
-- **Public-Stats Draft Scorer (`hshelm_strategies.arena`)**: Fetches live HSReplay public Arena stats (with 24h local caching) and combines Bayesian win-rate shrinkage, L2 ridge-regression calibration (`fit_ridge.py`), mana-curve fit, synergy deltas, and legendary package (1+3) averages, falling back cleanly to local `cards.json` heuristics offline.
+- **Public-Stats Draft Scorer (`hpc_strategies.arena`)**: Fetches live HSReplay public Arena stats (with 24h local caching) and combines Bayesian win-rate shrinkage, L2 ridge-regression calibration (`fit_ridge.py`), mana-curve fit, synergy deltas, and legendary package (1+3) averages, falling back cleanly to local `cards.json` heuristics offline.
 - **Cross-Platform Read-Only Draft Overlay**: Parses `Arena.log` incrementally to display live drafted cards and mana curves, rendering pixel-aligned candidate plaques across Hero Pick, Legendary Package Pick, and Card Pick screens without touching the mouse (macOS & Windows).
 - **Windows External Adapter Experiment**: Optionally pairs with the Windows external adapter (NetEase Box DOM) for draft-to-match state-machine experiments, guarded by opt-in Tavern Ticket / Gold safety gates (never touches Runestones).
 
@@ -133,7 +133,7 @@ Open **AI Evaluation Workbench → Arena** to explore Arena draft scoring models
 
 To benchmark your own Python heuristic, tree search, RL service, or LLM HTTP endpoint against `FasterStone`:
 
-1. Copy [`packages/hshelm-strategy-template`](packages/hshelm-strategy-template) and implement `StrategyProvider.decide(obs: GameObservation) -> DecisionTrace` in `strategy.py`, updating `hshelm.toml`:
+1. Copy [`packages/hpc-strategy-template`](packages/hpc-strategy-template) and implement `StrategyProvider.decide(obs: GameObservation) -> DecisionTrace` in `strategy.py`, updating `hpc.toml`:
    ```toml
    [strategy]
    id = "my.research-policy"
@@ -146,7 +146,7 @@ To benchmark your own Python heuristic, tree search, RL service, or LLM HTTP end
    ```
 2. Run offline paired matches in `FasterStone`:
    ```bash
-   uv run python packages/hshelm-strategy-template/eval_sim.py --deck1 打脸法 --deck2 艾雅贼 --seeds 10
+   uv run python packages/hpc-strategy-template/eval_sim.py --deck1 打脸法 --deck2 艾雅贼 --seeds 10
    ```
 3. Optionally mount the plugin directory, `.zip`, or remote HTTP service in **AI Evaluation Workbench → Switch Engine → Manage External Strategies** for read-only decision inspection.
 
@@ -159,11 +159,11 @@ To benchmark your own Python heuristic, tree search, RL service, or LLM HTTP end
 The workspace is structured into four strictly separated layers with explicit license and provenance boundaries:
 
 1. **Desktop Workbench & Cross-Language Runtime (`desktop/` + `frontend/`)**: Electron 34 + React 18 / Ant Design 5 UI connected to `desktop/engine/` over portless stdio JSON-RPC, featuring renderer crash diagnostics (`render-guard.cjs`) and SQLite transactional config persistence (see [CONTEXT.md](CONTEXT.md)).
-2. **Offline Simulation & Neural Training Layer (`packages/hshelm-sim-pilot/`)**: Encapsulates the clean upstream `vendor/HearthPilot` submodule, `.NET 10` FasterStone simulation host (`HsHelmSimHost`), self-play training & paired evaluation orchestration, zero-source `.pt2` export, and isolated experimental branch management.
-3. **Open Research Protocol & Non-Neural Strategy Examples (`packages/hshelm-protocol/` + `packages/hshelm-strategies/`)**:
-   - `hshelm-protocol` (MIT): Model-agnostic `GameObservation` / `GameAction` / `DecisionTrace` / `StrategyProvider` contracts and `.jsonl.zst` trajectory recording;
-   - `hshelm-strategies` (GPL-3.0): Pure-Python heuristic baseline policies (`rule:tempo`, `rule:aggro`, `rule:control`, `rule:midrange`), the Arena statistical draft scorer (`hshelm_strategies.arena` with Bayesian shrinkage & ridge calibration), plus legacy external-source adapter code migrated from upstream `hslegend-arriver` for structural reference.
-4. **Log State Machine & Interaction Layer (`packages/hshelm-operator/`, ported from `hslegend-arriver` / `AutoHS`)**: Zero PyTorch / zero `.NET` dependencies; handles `Power.log` / `Decks.log` / `Arena.log` incremental state parsing, card catalog indexing, canonical `GameObservation` adaptation, isolated plugin subprocess transport, and platform viewport geometry—supporting offline log replay and read-only analysis.
+2. **Offline Simulation & Neural Training Layer (`packages/hpc-sim-pilot/`)**: Encapsulates the clean upstream `vendor/HearthPilot` submodule, `.NET 10` FasterStone simulation host (`HpcSimHost`), self-play training & paired evaluation orchestration, zero-source `.pt2` export, and isolated experimental branch management.
+3. **Open Research Protocol & Non-Neural Strategy Examples (`packages/hpc-protocol/` + `packages/hpc-strategies/`)**:
+   - `hpc-protocol` (MIT): Model-agnostic `GameObservation` / `GameAction` / `DecisionTrace` / `StrategyProvider` contracts and `.jsonl.zst` trajectory recording;
+   - `hpc-strategies` (GPL-3.0): Pure-Python heuristic baseline policies (`rule:tempo`, `rule:aggro`, `rule:control`, `rule:midrange`), the Arena statistical draft scorer (`hpc_strategies.arena` with Bayesian shrinkage & ridge calibration), plus legacy external-source adapter code migrated from upstream `hslegend-arriver` for structural reference.
+4. **Log State Machine & Interaction Layer (`packages/hpc-operator/`, ported from `hslegend-arriver` / `AutoHS`)**: Zero PyTorch / zero `.NET` dependencies; handles `Power.log` / `Decks.log` / `Arena.log` incremental state parsing, card catalog indexing, canonical `GameObservation` adaptation, isolated plugin subprocess transport, and platform viewport geometry—supporting offline log replay and read-only analysis.
 
 ---
 
@@ -201,13 +201,13 @@ HearthPilot-Client/
 │   └── tests/                         #   Frontend & Electron bridge unit tests
 │
 ├── packages/                          # 5 decoupled uv workspace packages
-│   ├── hshelm-protocol/               #   [MIT] Open policy contracts & trajectory recording format
-│   ├── hshelm-strategy-template/      #   [MIT] Minimal research policy starter & offline eval script
-│   ├── hshelm-sim-pilot/              #   [AGPL-3.0] HearthPilot bridge, .pt2 export, training & eval
-│   │   ├── dotnet/                    #     HsHelmSimHost (.NET 10 offline simulation host)
+│   ├── hpc-protocol/               #   [MIT] Open policy contracts & trajectory recording format
+│   ├── hpc-strategy-template/      #   [MIT] Minimal research policy starter & offline eval script
+│   ├── hpc-sim-pilot/              #   [AGPL-3.0] HearthPilot bridge, .pt2 export, training & eval
+│   │   ├── dotnet/                    #     HpcSimHost (.NET 10 offline simulation host)
 │   │   └── vendor/HearthPilot/        #     [Git Submodule] Upstream AmazingAmbudance/HearthPilot
-│   ├── hshelm-operator/               #   [GPL-3.0] Log parser & interaction layer ported from hslegend-arriver
-│   └── hshelm-strategies/             #   [GPL-3.0] Heuristic baselines, Arena statistical scorer & migrated adapters
+│   ├── hpc-operator/               #   [GPL-3.0] Log parser & interaction layer ported from hslegend-arriver
+│   └── hpc-strategies/             #   [GPL-3.0] Heuristic baselines, Arena statistical scorer & migrated adapters
 │
 ├── scripts/                           # Offline replay, export, build & upstream sync utilities
 │   ├── replay_pilot.py                #   Offline Power.log replay & policy inference verifier
@@ -275,7 +275,7 @@ Many thanks to **AmazingAmbudance**, **Donald-Yip**, **tomoe1-1**, **Yiyuan-Dong
 
 This repository uses a layered open-source licensing model respecting all upstream copyleft obligations:
 
-- **Open Research Protocol & Template (`packages/hshelm-protocol/`, `packages/hshelm-strategy-template/`)**: **MIT License**;
-- **Ported Log-Parsing & Adapter Layers (`packages/hshelm-operator/`, `packages/hshelm-strategies/`)**: **GNU General Public License v3.0 (`GPL-3.0`)**;
-- **Offline Simulation & Neural Training Layer (`packages/hshelm-sim-pilot/` / `HearthPilot` / `FasterStone`)**: **GNU Affero General Public License v3.0 (`AGPL-3.0`)**;
+- **Open Research Protocol & Template (`packages/hpc-protocol/`, `packages/hpc-strategy-template/`)**: **MIT License**;
+- **Ported Log-Parsing & Adapter Layers (`packages/hpc-operator/`, `packages/hpc-strategies/`)**: **GNU General Public License v3.0 (`GPL-3.0`)**;
+- **Offline Simulation & Neural Training Layer (`packages/hpc-sim-pilot/` / `HearthPilot` / `FasterStone`)**: **GNU Affero General Public License v3.0 (`AGPL-3.0`)**;
 - Under Section 13 compatibility between `GPL-3.0` and `AGPL-3.0`, the combined repository is licensed under **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)**, preserving all upstream copyright notices and license files.

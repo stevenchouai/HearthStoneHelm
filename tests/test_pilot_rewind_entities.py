@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hshelm_sim_pilot.planner import HearthPilotPlanner
+from hpc_sim_pilot.planner import HearthPilotPlanner
 
 
 @pytest.mark.parametrize("separate_play_block", [True, False])

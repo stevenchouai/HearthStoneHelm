@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from hshelm_sim_pilot import hardware, training_service
+from hpc_sim_pilot import hardware, training_service
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,8 +32,8 @@ def test_issue_19_importing_training_service_does_not_import_torch() -> None:
     )
     code = (
         "import json, sys\n"
-        "import hshelm_sim_pilot._training_metadata\n"
-        "import hshelm_sim_pilot.training_service\n"
+        "import hpc_sim_pilot._training_metadata\n"
+        "import hpc_sim_pilot.training_service\n"
         "print(json.dumps({'torch_loaded': 'torch' in sys.modules}))\n"
     )
     proc = subprocess.run(
@@ -230,7 +230,7 @@ assert.strictEqual(
   false
 );
 assert.strictEqual(
-  shouldAutoElevateOnWindowsStartup({ platform: 'win32', prefs: { alwaysRunAsAdmin: true }, isAdmin: false, argv: [], env: { HEARTHSTONEHELM_NO_ELEVATE: '1' } }),
+  shouldAutoElevateOnWindowsStartup({ platform: 'win32', prefs: { alwaysRunAsAdmin: true }, isAdmin: false, argv: [], env: { HEARTHPILOT_CLIENT_NO_ELEVATE: '1' } }),
   false
 );
 

@@ -9,11 +9,11 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from hshelm_operator.guardian import selfcheck, surrender_rules
-from hshelm_operator.perception import card_catalog, hs_logging
-from hshelm_operator.perception import config as cfg_mod
-from hshelm_operator.telemetry import cumulative_stats
-from hshelm_operator.viewport import screen_regions
+from hpc_operator.guardian import selfcheck, surrender_rules
+from hpc_operator.perception import card_catalog, hs_logging
+from hpc_operator.perception import config as cfg_mod
+from hpc_operator.telemetry import cumulative_stats
+from hpc_operator.viewport import screen_regions
 
 from . import state
 
@@ -50,7 +50,7 @@ def _apply_delays_live(changes: dict[str, float]) -> dict[str, str]:
     if not changes:
         return {}
     try:
-        from hshelm_operator.actuator import fsm_action
+        from hpc_operator.actuator import fsm_action
     except Exception:
         return {}
     cfg = getattr(fsm_action, "recommendation_config", None)
@@ -149,7 +149,7 @@ def check_log_dir(path: str) -> dict[str, Any]:
     p = Path(path)
     if not p.is_dir():
         return {"ok": False, "exists": False, "checked": True, "message": "目录不存在，请检查路径。"}
-    from hshelm_operator.perception.power_log import find_latest_power_log, find_latest_session_dir
+    from hpc_operator.perception.power_log import find_latest_power_log, find_latest_session_dir
 
     session = find_latest_session_dir(p)
     plog = find_latest_power_log(p)
@@ -499,7 +499,7 @@ def api_stats_reset(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
 
 
 def _custom_pilot_mgr():
-    from hshelm_sim_pilot.custom_pilot import CustomPilotManager
+    from hpc_sim_pilot.custom_pilot import CustomPilotManager
 
     return CustomPilotManager(project_root=state.ROOT)
 
@@ -510,7 +510,7 @@ def _invalidate_pilot_cache() -> None:
 
 
 def api_hearthpilot_status() -> dict[str, Any]:
-    from hshelm_sim_pilot.planner import probe_hearthpilot_environment
+    from hpc_sim_pilot.planner import probe_hearthpilot_environment
 
     cfg = cfg_mod.hearthpilot_settings()
     return {
@@ -531,8 +531,8 @@ def _sync_strategy_for_pilot_root(
     if not raw_root:
         return None, None
     try:
-        from hshelm_sim_pilot.custom_pilot import infer_pilot_root_target_deck
-        from hshelm_sim_pilot.planner import resolve_hearthpilot_paths
+        from hpc_sim_pilot.custom_pilot import infer_pilot_root_target_deck
+        from hpc_sim_pilot.planner import resolve_hearthpilot_paths
 
         resolved = resolve_hearthpilot_paths(pilot_root=raw_root)
         ckpt_name = Path(resolved["checkpoint"]).name if resolved.get("checkpoint") else ""
@@ -556,7 +556,7 @@ def _sync_strategy_for_pilot_root(
     except KeyError:
         return None, None
 
-    fsm_action = sys.modules.get("hshelm_operator.actuator.fsm_action")
+    fsm_action = sys.modules.get("hpc_operator.actuator.fsm_action")
     engine = getattr(fsm_action, "_decision_engine", None) if fsm_action is not None else None
     if engine is not None and hasattr(engine, "set_strategy_key"):
         try:
@@ -568,7 +568,7 @@ def _sync_strategy_for_pilot_root(
 
 
 def api_save_hearthpilot(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    from hshelm_sim_pilot.planner import (
+    from hpc_sim_pilot.planner import (
         evict_pilot_module_cache,
         probe_hearthpilot_environment,
         resolve_hearthpilot_paths,
@@ -640,7 +640,7 @@ def api_save_hearthpilot(body: Optional[dict[str, Any]] = None) -> dict[str, Any
     reloaded = None
     if body.get("reload") or pilot_root_changed:
         try:
-            fsm_action = sys.modules.get("hshelm_operator.actuator.fsm_action")
+            fsm_action = sys.modules.get("hpc_operator.actuator.fsm_action")
             engine = getattr(fsm_action, "_decision_engine", None) if fsm_action is not None else None
             if engine is not None:
                 if pilot_root_changed and hasattr(engine, "close"):
@@ -741,7 +741,7 @@ def api_custom_pilots_import_zip(body: Optional[dict[str, Any]] = None) -> tuple
 
     cfg = cfg_mod.hearthpilot_settings()
     engines = _custom_pilot_mgr().list_engines(active_pilot_root=cfg.get("pilot_root"))
-    from hshelm_sim_pilot.planner import probe_hearthpilot_environment
+    from hpc_sim_pilot.planner import probe_hearthpilot_environment
 
     synced_deck_name = (activation_result or {}).get("synced_deck_name")
     synced_strategy = (activation_result or {}).get("synced_strategy")
@@ -799,7 +799,7 @@ def api_custom_pilots_clone_git(body: Optional[dict[str, Any]] = None) -> tuple[
 
     cfg = cfg_mod.hearthpilot_settings()
     engines = _custom_pilot_mgr().list_engines(active_pilot_root=cfg.get("pilot_root"))
-    from hshelm_sim_pilot.planner import probe_hearthpilot_environment
+    from hpc_sim_pilot.planner import probe_hearthpilot_environment
 
     synced_deck_name = (activation_result or {}).get("synced_deck_name")
     synced_strategy = (activation_result or {}).get("synced_strategy")
@@ -842,7 +842,7 @@ def api_custom_pilots_build(body: Optional[dict[str, Any]] = None) -> tuple[dict
     _invalidate_pilot_cache()
     cfg = cfg_mod.hearthpilot_settings()
     engines = _custom_pilot_mgr().list_engines(active_pilot_root=cfg.get("pilot_root"))
-    from hshelm_sim_pilot.planner import probe_hearthpilot_environment
+    from hpc_sim_pilot.planner import probe_hearthpilot_environment
 
     eng_name = (res.get("engine") or {}).get("name") or pilot_id
     elapsed = (res.get("build_info") or {}).get("elapsed_sec", 0)
@@ -898,7 +898,7 @@ def api_custom_pilots_delete(pilot_id: str) -> tuple[dict[str, Any], int]:
     _invalidate_pilot_cache()
     new_cfg = cfg_mod.hearthpilot_settings()
     engines = mgr.list_engines(active_pilot_root=new_cfg.get("pilot_root"))
-    from hshelm_sim_pilot.planner import probe_hearthpilot_environment
+    from hpc_sim_pilot.planner import probe_hearthpilot_environment
 
     msg = f"已移除自定义引擎「{target['name']}」" + ("，并已自动切回内置官方 HearthPilot" if reverted else "")
     state.log("SYS", msg)
@@ -924,7 +924,7 @@ CALIBRATION_HINT = (
 
 
 def _is_arena_box_active() -> bool:
-    fsm = sys.modules.get("hshelm_operator.actuator.fsm_action")
+    fsm = sys.modules.get("hpc_operator.actuator.fsm_action")
     if fsm is None:
         return False
     fn = getattr(fsm, "effective_uses_box_ai", None)
@@ -940,7 +940,7 @@ def cached_box_context_summary() -> dict[str, Any]:
     if not (cfg_mod.uses_box_ai() or _is_arena_box_active()) or not cfg_mod.box_dom_settings()["enabled"]:
         return {"connected": False}
     try:
-        from hshelm_strategies.hsbox.box_api.global_context import summarize_global_box_context
+        from hpc_strategies.hsbox.box_api.global_context import summarize_global_box_context
 
         return summarize_global_box_context()
     except Exception:
@@ -963,7 +963,7 @@ def cached_box_status(force: bool = False) -> dict[str, Any]:
     ):
         return dict(cached)
     try:
-        from hshelm_strategies.hsbox.box_api.launcher import box_runtime_status
+        from hpc_strategies.hsbox.box_api.launcher import box_runtime_status
 
         info = box_runtime_status(port=port, exe=exe)
     except Exception:
@@ -985,7 +985,7 @@ def api_launch_box(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     exe = str(body.get("exe_path") or dom_cfg.get("exe_path") or "").strip()
     restart_if_running = bool(body.get("restart_if_running", True))
     force_restart = bool(body.get("force_restart", False))
-    from hshelm_strategies.hsbox.box_api.launcher import launch_box_for_mode
+    from hpc_strategies.hsbox.box_api.launcher import launch_box_for_mode
 
     state.log("SYS", f"正在启动炉石盒子（模式：{'盒子 DOM' if mode == 'dom' else '盒子 OCR'}，端口 {port}）…")
     result = launch_box_for_mode(
@@ -1024,7 +1024,7 @@ def api_quit_box() -> dict[str, Any]:
             or state.CTRL.advisor is not None
         ):
             return {"ok": False, "error": "请先停止当前运行任务，再退出炉石盒子。"}
-    from hshelm_strategies.hsbox.box_api.launcher import quit_box
+    from hpc_strategies.hsbox.box_api.launcher import quit_box
 
     result = quit_box(exe=str(cfg_mod.box_dom_settings().get("exe_path") or ""))
     state.LIVE_SERVICES_CACHE["ts"] = 0.0
@@ -1043,7 +1043,7 @@ def api_align_hs_window(body: Optional[dict[str, Any]] = None) -> dict[str, Any]
         height = int(body.get("height") or 1080)
     except (TypeError, ValueError):
         width, height = 1920, 1080
-    from hshelm_operator.viewport import hs_window
+    from hpc_operator.viewport import hs_window
 
     hwnd = hs_window.hearthstone_hwnd()
     if not hwnd:
@@ -1143,7 +1143,7 @@ def start_calibration(target: str = "") -> dict[str, Any]:
     global _CALIBRATION_PROC
     if calibration_running():
         return {"ok": True, "running": True, "message": f"校准窗口已在屏幕上：{CALIBRATION_HINT}"}
-    command = [sys.executable, "-m", "hshelm_operator.viewport.calibrate_roi"]
+    command = [sys.executable, "-m", "hpc_operator.viewport.calibrate_roi"]
     if target:
         command += ["--target", str(target)]
     popen_kwargs: dict[str, Any] = {"cwd": str(state.ROOT)}

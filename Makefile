@@ -91,7 +91,7 @@ help:
 # ----------------------------------------------------------------------
 test-py:
 	@echo "🧪 Running Python unit tests (all SDK packages + template + app regression suite)..."
-	uv run --no-sync pytest packages/hshelm-protocol/tests packages/hshelm-strategies/tests packages/hshelm-sim-pilot/tests packages/hshelm-operator/tests packages/hshelm-strategy-template/tests tests -q
+	uv run --no-sync pytest packages/hpc-protocol/tests packages/hpc-strategies/tests packages/hpc-sim-pilot/tests packages/hpc-operator/tests packages/hpc-strategy-template/tests tests -q
 
 test-fe:
 	@echo "🧪 Running Frontend & Desktop unit tests..."

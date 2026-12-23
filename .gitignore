@@ -38,14 +38,14 @@ desktop/node_modules/
 desktop/web-dist/
 desktop/release/
 
-# HearthPilot C# build outputs & downloaded checkpoints (submodule inside hshelm-sim-pilot)
-packages/hshelm-sim-pilot/vendor/HearthPilot/**/bin/
-packages/hshelm-sim-pilot/vendor/HearthPilot/**/obj/
-packages/hshelm-sim-pilot/vendor/HearthPilot/checkpoints/*.pt
-packages/hshelm-sim-pilot/vendor/HearthPilot/checkpoints/*.downloading
-packages/hshelm-sim-pilot/vendor/HearthPilot/data/
-packages/hshelm-sim-pilot/vendor/HearthPilot/client/config.json
-packages/hshelm-sim-pilot/vendor/HearthPilot/client/advisor_trace.log
+# HearthPilot C# build outputs & downloaded checkpoints (submodule inside hpc-sim-pilot)
+packages/hpc-sim-pilot/vendor/HearthPilot/**/bin/
+packages/hpc-sim-pilot/vendor/HearthPilot/**/obj/
+packages/hpc-sim-pilot/vendor/HearthPilot/checkpoints/*.pt
+packages/hpc-sim-pilot/vendor/HearthPilot/checkpoints/*.downloading
+packages/hpc-sim-pilot/vendor/HearthPilot/data/
+packages/hpc-sim-pilot/vendor/HearthPilot/client/config.json
+packages/hpc-sim-pilot/vendor/HearthPilot/client/advisor_trace.log
 
 # Open SDK workspace build & runtime artifacts
 packages/**/bin/

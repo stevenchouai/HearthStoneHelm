@@ -11,10 +11,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from hshelm_operator.guardian import selfcheck
-from hshelm_operator.perception import config as cfg_mod
-from hshelm_operator.perception import hs_logging, version
-from hshelm_operator.telemetry import cumulative_stats
+from hpc_operator.guardian import selfcheck
+from hpc_operator.perception import config as cfg_mod
+from hpc_operator.perception import hs_logging, version
+from hpc_operator.telemetry import cumulative_stats
 
 from . import arena, automation, resident, settings, state, training
 
@@ -85,7 +85,7 @@ def live_permissions_snapshot() -> dict[str, Any]:
     if sys.platform != "darwin":
         return {"platform": sys.platform, "accessibility": True, "screen": True}
     try:
-        from hshelm_operator.core.adapters.platform.macos import check_permissions
+        from hpc_operator.core.adapters.platform.macos import check_permissions
 
         perms = check_permissions()
         return {
@@ -104,7 +104,7 @@ def is_process_running_by_names(names: tuple[str, ...]) -> bool:
         exact = {n.strip().lower().removesuffix(".exe").removesuffix(".app") for n in names if n}
         for p in psutil.process_iter(["name"]):
             raw = str((p.info or {}).get("name") or "").strip().lower()
-            if not raw or "hearthpilot-client" in raw or "hearthstonehelm" in raw or "hearthhelm" in raw or "炉石星舵" in raw:
+            if not raw or "hearthpilot-client" in raw:
                 continue
             norm = raw.removesuffix(".exe").removesuffix(".app")
             if norm in exact:
@@ -123,7 +123,7 @@ def live_services_snapshot(cfg: dict[str, Any], hotkey_ok: bool) -> list[dict[st
 
     bnet_up = False
     try:
-        from hshelm_operator.viewport import get_screen as _gs
+        from hpc_operator.viewport import get_screen as _gs
 
         bnet_up = bool(_gs.get_battlenet_hwnd())
     except Exception:
@@ -133,7 +133,7 @@ def live_services_snapshot(cfg: dict[str, Any], hotkey_ok: bool) -> list[dict[st
 
     hs_up = False
     try:
-        from hshelm_operator.viewport import get_screen as _gs
+        from hpc_operator.viewport import get_screen as _gs
 
         hs_up = bool(_gs.test_hs_available())
     except Exception:
@@ -143,7 +143,7 @@ def live_services_snapshot(cfg: dict[str, Any], hotkey_ok: bool) -> list[dict[st
 
     if not box_mode and (now - float(cache["pilot_ts"])) >= 3.5:
         try:
-            from hshelm_sim_pilot.planner import probe_hearthpilot_environment
+            from hpc_sim_pilot.planner import probe_hearthpilot_environment
 
             pinfo = probe_hearthpilot_environment()
             cache["pilot_ready"] = bool(pinfo.get("ready"))
@@ -197,7 +197,7 @@ def live_services_snapshot(cfg: dict[str, Any], hotkey_ok: bool) -> list[dict[st
         },
     ]
     if box_mode:
-        from hshelm_strategies.hsbox.box_api.health import box_health, box_health_error
+        from hpc_strategies.hsbox.box_api.health import box_health, box_health_error
 
         st = box_health()
         box_st = settings.cached_box_status()
@@ -309,7 +309,7 @@ def api_env_status() -> dict[str, Any]:
 
 
 def api_env_install(body: Optional[dict[str, Any]] = None) -> tuple[dict[str, Any], int]:
-    if os.getenv("HSHELM_RUNTIME"):
+    if os.getenv("HPC_RUNTIME"):
         return {"ok": False, "error": "内置运行环境由安装包提供"}, 409
     body = body or {}
     if getattr(state.CTRL, "automation_thread", None) is not None:
@@ -339,7 +339,7 @@ def _concede_detect_state(arena_battling: bool = False) -> dict[str, Any]:
             running and fsm is not None and getattr(fsm, "FSM_state", "") in ("Choosing Card", "Battling")
         )
     if not active_in_match and arena_battling:
-        arena_fsm = sys.modules.get("hshelm_operator.actuator.fsm_action")
+        arena_fsm = sys.modules.get("hpc_operator.actuator.fsm_action")
         if arena_fsm is not None and getattr(arena_fsm, "FSM_state", "") in ("Choosing Card", "Battling"):
             fsm = arena_fsm
             active_in_match = True
@@ -372,7 +372,7 @@ def _liveness_state() -> dict[str, Any]:
         except Exception:
             pass
     try:
-        from hshelm_operator.guardian.safety.hearthstone_liveness import default_monitor
+        from hpc_operator.guardian.safety.hearthstone_liveness import default_monitor
 
         st = dict(default_monitor().sample(in_game=False))
     except Exception:
@@ -408,7 +408,7 @@ def _win_window_process_name(hwnd: int) -> str:
 def game_window_bounds() -> Optional[dict[str, Any]]:
     try:
         if sys.platform == "darwin":
-            from hshelm_operator.core.adapters.platform import macos
+            from hpc_operator.core.adapters.platform import macos
 
             win = macos.find_hearthstone_window()
             if win and macos.is_window_frontmost(win.window_id):
@@ -416,7 +416,7 @@ def game_window_bounds() -> Optional[dict[str, Any]]:
                 return dict(x=win.left, y=win.top + bar, width=win.width, height=win.height - bar)
         elif sys.platform == "win32":
             import win32gui
-            from hshelm_operator.viewport import display_mapping, get_screen
+            from hpc_operator.viewport import display_mapping, get_screen
 
             display_mapping.dpi_aware()
             hwnd = get_screen.get_HS_hwnd()
@@ -429,7 +429,7 @@ def game_window_bounds() -> Optional[dict[str, Any]]:
                     fg_title = str(win32gui.GetWindowText(fg) or "")
                 except Exception:
                     fg_title = ""
-                if fg_title in ("HPC · 对局", "HearthPilot-Client · 对局", "炉石星舵 · 对局"):
+                if fg_title in ("HPC · 对局", "HearthPilot-Client · 对局"):
                     allow = True
                 elif _win_window_process_name(fg) in ("hsang.exe", "hearthstone.exe"):
                     allow = True
@@ -453,7 +453,7 @@ def game_window_bounds() -> Optional[dict[str, Any]]:
 def hearthstone_client_size() -> dict[str, int] | None:
     if sys.platform != "win32":
         return None
-    from hshelm_operator.viewport import hs_window
+    from hpc_operator.viewport import hs_window
 
     size = hs_window.current_client_size()
     if size is None or min(size) <= 0:
@@ -531,7 +531,7 @@ def status_snapshot() -> dict[str, Any]:
     # 竞技场对局实测进行中：把活跃中的 fsm_action 实时局面透出到 status.match，
     # 让对局浮窗无缝展示回合、推荐路线、实时胜率与操作日志，且停止按钮路由到竞技场。
     if match is None and arena_status.get("running") and arena_status.get("stage") == "battling":
-        arena_fsm = sys.modules.get("hshelm_operator.actuator.fsm_action")
+        arena_fsm = sys.modules.get("hpc_operator.actuator.fsm_action")
         if arena_fsm is not None:
             arena_fsm_state = str(getattr(arena_fsm, "FSM_state", "") or "")
             live = getattr(arena_fsm, "log_state", None)
@@ -724,7 +724,6 @@ def api_check_release_update() -> tuple[dict[str, Any], int]:
 
     repo_candidates = (
         "xingbofeng/HearthPilot-Client",
-        "xingbofeng/HearthStoneHelm",
     )
     headers = {"User-Agent": "HearthPilot-Client"}
 
@@ -788,8 +787,8 @@ def api_export_diagnostics() -> tuple[dict[str, Any], int]:
     """Assemble a redacted v3 diagnostic `.zip` bundle under `logs/diagnostics/`."""
     import platform
     from datetime import datetime
-    from hshelm_operator.core.adapters.diag.bundle import export_v3_bundle
-    from hshelm_operator.core.adapters.diag import context as diag_context
+    from hpc_operator.core.adapters.diag.bundle import export_v3_bundle
+    from hpc_operator.core.adapters.diag import context as diag_context
 
     ts_label = datetime.now().strftime("%Y%m%d-%H%M%S")
     diag_dir = state.ROOT / "logs" / "diagnostics"
@@ -811,8 +810,10 @@ def api_export_diagnostics() -> tuple[dict[str, Any], int]:
     runtime_log = getattr(state, "RUNTIME_LOG", state.ROOT / "ui_log_last.txt")
     if runtime_log.is_file():
         try:
-            lines = runtime_log.read_text(encoding="utf-8", errors="replace").splitlines()
-            legacy_files.append(("legacy/ui_log_last.txt", "\n".join(lines[-2000:]) + "\n"))
+            from hpc_operator.perception.power_log import read_tail_lines
+
+            lines = read_tail_lines(runtime_log, max_lines=2000, max_bytes=1024 * 1024)
+            legacy_files.append(("legacy/ui_log_last.txt", "\n".join(lines) + ("\n" if lines else "")))
         except OSError:
             pass
 

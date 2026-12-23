@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from hshelm_operator.telemetry import cumulative_stats
+from hpc_operator.telemetry import cumulative_stats
 
 
 def test_cumulative_stats_persists_across_reloads_and_resets_cleanly(tmp_path):
