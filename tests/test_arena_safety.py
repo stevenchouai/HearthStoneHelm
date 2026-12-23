@@ -1315,7 +1315,12 @@ def test_hotkey_stop_then_restart_resumes_visible_draft_with_existing_deck(scene
         return runner
 
     monkeypatch.setattr(arena, "ArenaAutomationRunner", build)
-    payload = {"arena_mode": "normal", "auto_battle": False, "auto_new_ticket": False}
+    payload = {
+        "arena_mode": "normal",
+        "draft_source": "hsreplay",
+        "auto_battle": False,
+        "auto_new_ticket": False,
+    }
     try:
         assert arena.api_arena_start(payload)["ok"]
         first_thread = arena._ARENA_THREAD

@@ -1485,17 +1485,24 @@ class ArenaAutomationRunner:
         # 2. Warm up OCR & initialize selected draft source (HSBox DOM or public HSReplay fallback)
         self.perceiver.warmup_async()
         if self.config.draft_source == "hsbox" and sys.platform == "win32":
-            hero_prefetched = 0
             if isinstance(self.strategy, HsBoxArenaDraftStrategy):
-                try:
-                    hero_prefetched = len(self.strategy.dom_client.read_hero_stats(self.config.arena_mode))
-                except Exception:
-                    hero_prefetched = 0
+                dom_client = self.strategy.dom_client
+                target_mode = self.config.arena_mode
+
+                def _warm_hsbox_heroes() -> None:
+                    try:
+                        dom_client.read_hero_stats(target_mode)
+                    except Exception:
+                        pass
+
+                threading.Thread(
+                    target=_warm_hsbox_heroes,
+                    name="hs-arena-hsbox-hero-warm",
+                    daemon=True,
+                ).start()
             self._log(
                 "SYS",
-                f"[竞技场] 选牌引擎已启用「网易炉石盒子 DOM」（端口 9222 实时读取选卡指南/精确卡ID/评分/弃牌推荐"
-                + (f"，已预热 {hero_prefetched} 职业盒子胜率" if hero_prefetched else "")
-                + "）。",
+                "[竞技场] 选牌引擎已启用「网易炉石盒子 DOM」（端口 9222 实时读取选卡指南/精确卡ID/评分/弃牌推荐）。",
             )
         else:
             snap = self.feed.snapshot(allow_network=False)
@@ -1559,7 +1566,7 @@ class ArenaAutomationRunner:
                     return self.snapshot()
                 post_box_err = self._box_unavailable_reason(before_queue=True)
                 if post_box_err:
-                    self._log("ERROR", f"[竞技场][盒子熔断] {post_box_err} 已禁止开下一把并自动停止挂机。")
+                    self._log("ERROR", f"[竞技场][盒子熔断] {post_box_err} 已禁止开下一把并停止当前实测。")
                     self._stopped_reason = "box_unavailable"
                     return self.snapshot()
                 self._log("SYS", "[竞技场] 准备继续下一局竞技场对战…")

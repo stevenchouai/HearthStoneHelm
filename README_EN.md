@@ -5,11 +5,17 @@
   <p><sub>Formerly <code>HearthStoneHelm</code> (legacy links to <a href="https://github.com/xingbofeng/HearthStoneHelm">xingbofeng/HearthStoneHelm</a> redirect to <a href="https://github.com/xingbofeng/HearthPilot-Client">xingbofeng/HearthPilot-Client</a>)</sub></p>
   <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
   <p>
+    <a href="https://github.com/xingbofeng/HearthPilot-Client/releases/latest"><img src="https://img.shields.io/github/v/release/xingbofeng/HearthPilot-Client?display_name=tag&label=Latest%20Release&color=16a34a" alt="Latest Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0%20%2F%20MIT%20SDK-blue.svg" alt="License: AGPL-3.0 / MIT SDK" /></a>
     <img src="https://img.shields.io/badge/Focus-Python%20%7C%20PyTorch%20%7C%20Game%20AI%20Research-16a34a" alt="Python | PyTorch | Game AI Research" />
     <img src="https://img.shields.io/badge/Platform-macOS%20arm64%20%26%20Windows%20x64-0f172a" alt="Platform: macOS arm64 & Windows x64" />
     <img src="https://img.shields.io/badge/Desktop-Electron%2034%20%2B%20Portless%20IPC-2563eb" alt="Electron 34 + Portless RPC" />
     <img src="https://img.shields.io/badge/Engine-HearthPilot%20%2B%20FasterStone%20%2B%20Open%20SDK-ea580c" alt="HearthPilot + FasterStone + Open SDK" />
+  </p>
+  <p>
+    <a href="https://github.com/xingbofeng/HearthPilot-Client/releases/latest"><strong>⬇️ Download Stable (Latest Release)</strong></a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/xingbofeng/HearthPilot-Client/releases"><strong>🧪 Try Preview (Pre-release / Beta)</strong></a>
   </p>
 </div>
 
@@ -54,12 +60,19 @@ Key study and engineering topics covered in this workspace:
 
 ## Quickstart (Prebuilt Releases & Source Study)
 
-### 0. Download Prebuilt Desktop Releases (GitHub Releases)
+### 0. Download Prebuilt Desktop Releases (Stable / Pre-release)
 
-Download standalone cross-platform packages (bundling Python 3.12, PyTorch, `.NET 10` FasterStone offline simulator, and baseline weights) from [GitHub Releases](https://github.com/xingbofeng/HearthPilot-Client/releases/latest):
+Standalone packages bundle Python 3.12, PyTorch, `.NET 10` FasterStone offline simulator, and official baseline weights out of the box:
 
-- **Windows 10 / 11 (`x64`)**: `HearthPilot-Client-Setup-1.0.0-win-x64.exe` (standard installer) or `HearthPilot-Client-Portable-1.0.0-win-x64.exe` (portable edition, runs with standard `asInvoker` privileges).
-- **macOS Apple Silicon (`arm64`)**: `HearthPilot-Client-1.0.0-arm64.dmg` (drag into `/Applications`; for ad-hoc signed builds, run `xattr -cr /Applications/HearthPilot-Client.app` once if Gatekeeper quarantines the app).
+| Release Channel | Download Link | Notes |
+| :--- | :--- | :--- |
+| **Stable (Latest Release)** | 👉 **[Download Latest Stable](https://github.com/xingbofeng/HearthPilot-Client/releases/latest)** | Recommended for daily study and experiments (Windows Setup/Portable + macOS Apple Silicon DMG/ZIP). |
+| **Preview (Pre-release / Beta)** | 👉 **[All Releases & Pre-releases](https://github.com/xingbofeng/HearthPilot-Client/releases)** | Early access to upcoming Arena and training improvements marked `Pre-release` on GitHub Releases. |
+
+Platform packages:
+
+- **Windows 10 / 11 (`x64`)**: `HearthPilot-Client-Setup-*-win-x64.exe` (standard installer) or `HearthPilot-Client-Portable-*-win-x64.exe` (portable edition, runs with standard `asInvoker` privileges).
+- **macOS Apple Silicon (`arm64`)**: `HearthPilot-Client-*-arm64.dmg` (or `HearthPilot-Client-*-arm64-mac.zip`); drag `HearthPilot-Client.app` into `/Applications`. For ad-hoc signed builds, run `xattr -cr /Applications/HearthPilot-Client.app` once if Gatekeeper quarantines the app.
 
 ### 1. Development Environment Setup
 

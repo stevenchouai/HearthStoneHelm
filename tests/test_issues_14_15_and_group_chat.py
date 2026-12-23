@@ -90,6 +90,7 @@ def test_issue14_unselected_deck_grey_start_button_blocks_click(monkeypatch):
     monkeypatch.setattr(fsm_action, "choose_hero_count", 0)
     monkeypatch.setattr(fsm_action, "print_out", lambda: None)
     monkeypatch.setattr(fsm_action, "_try_click_offline_reconnect", lambda: False)
+    monkeypatch.setattr(fsm_action, "_abort_if_box_crashed", lambda **kw: False)
     monkeypatch.setattr(fsm_action, "_read_rank_target", lambda **kw: "")
     monkeypatch.setattr(fsm_action, "_start_milestone", lambda *a, **kw: None)
     monkeypatch.setattr(

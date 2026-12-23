@@ -1622,7 +1622,7 @@ def _abort_if_box_crashed(*, before_queue: bool = False) -> bool:
     if not err:
         return False
     box_stop_reason = err
-    error_print(f"[盒子熔断] {err} 已禁止开启下一局并自动停止挂机，避免空挂连败。")
+    error_print(f"[盒子熔断] {err} 已禁止开启下一局并停止当前实测。")
     quitting_flag = True
     stop_after_current_game = True
     shutdown_event.set()

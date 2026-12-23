@@ -5,11 +5,17 @@
   <p><sub>原项目名 <code>HearthStoneHelm</code>（旧链接 <a href="https://github.com/xingbofeng/HearthStoneHelm">xingbofeng/HearthStoneHelm</a> 自动重定向索引至本仓库 <a href="https://github.com/xingbofeng/HearthPilot-Client">xingbofeng/HearthPilot-Client</a>）</sub></p>
   <p><strong>简体中文</strong> · <a href="README_EN.md">English</a></p>
   <p>
+    <a href="https://github.com/xingbofeng/HearthPilot-Client/releases/latest"><img src="https://img.shields.io/github/v/release/xingbofeng/HearthPilot-Client?display_name=tag&label=Latest%20Release&color=16a34a" alt="Latest Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0%20%2F%20MIT%20SDK-blue.svg" alt="License: AGPL-3.0 / MIT SDK" /></a>
     <img src="https://img.shields.io/badge/Focus-Python%20%7C%20PyTorch%20%7C%20Game%20AI%20Research-16a34a" alt="Python | PyTorch | Game AI Research" />
     <img src="https://img.shields.io/badge/Platform-macOS%20arm64%20%26%20Windows%20x64-0f172a" alt="Platform: macOS arm64 & Windows x64" />
     <img src="https://img.shields.io/badge/Desktop-Electron%2034%20%2B%20Portless%20IPC-2563eb" alt="Electron 34 + Portless RPC" />
     <img src="https://img.shields.io/badge/Engine-HearthPilot%20%2B%20FasterStone%20%2B%20Open%20SDK-ea580c" alt="HearthPilot + FasterStone + Open SDK" />
+  </p>
+  <p>
+    <a href="https://github.com/xingbofeng/HearthPilot-Client/releases/latest"><strong>⬇️ 下载正式版（Stable · Latest）</strong></a>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/xingbofeng/HearthPilot-Client/releases"><strong>🧪 体验预览版（Pre-release / Beta）</strong></a>
   </p>
 </div>
 
@@ -54,12 +60,19 @@
 
 ## 快速开始（桌面端体验与源码学习）
 
-### 0. 下载预编译桌面发行版（GitHub Releases）
+### 0. 下载预编译桌面发行版（正式版 / 预览版）
 
-前往 [GitHub Releases](https://github.com/xingbofeng/HearthPilot-Client/releases/latest) 直接下载双端完整安装包（内置 Python 3.12、PyTorch、`.NET 10` FasterStone 离线模拟器与官方基线权重，开箱即用）：
+安装包均内置独立 Python 3.12、PyTorch、`.NET 10` FasterStone 离线模拟器与官方基线权重，下载即可启动研究工作台：
 
-- **Windows 10 / 11（`x64`）**：`HearthPilot-Client-Setup-1.0.0-win-x64.exe`（标准安装包）或 `HearthPilot-Client-Portable-1.0.0-win-x64.exe`（绿色便携版，默认标准权限 `asInvoker` 启动）。
-- **macOS Apple Silicon（`arm64`）**：`HearthPilot-Client-1.0.0-arm64.dmg`（拖入 `/Applications` 启动；Ad-Hoc 签名版首次打开如遇隔离提示可执行 `xattr -cr /Applications/HearthPilot-Client.app`）。
+| 发布通道 | 下载入口 | 包含安装包与说明 |
+| :--- | :--- | :--- |
+| **正式版（Stable · Latest）** | 👉 **[下载最新正式版](https://github.com/xingbofeng/HearthPilot-Client/releases/latest)** | 推荐日常学习与实验使用，包含 Windows 安装版/便携版与 macOS Apple Silicon DMG/ZIP。 |
+| **预览版（Pre-release / Beta）** | 👉 **[查看全部版本与预览版](https://github.com/xingbofeng/HearthPilot-Client/releases)** | 抢先体验最新实验特性（如竞技场新评分模型与前沿修复），以 GitHub Releases 顶部 `Pre-release` 标签为准。 |
+
+各平台文件说明：
+
+- **Windows 10 / 11（`x64`）**：下载 `HearthPilot-Client-Setup-*-win-x64.exe`（标准安装包）或 `HearthPilot-Client-Portable-*-win-x64.exe`（绿色便携版，默认以标准用户权限 `asInvoker` 启动免 UAC 弹窗）。
+- **macOS Apple Silicon（`arm64`）**：下载 `HearthPilot-Client-*-arm64.dmg`（或 `HearthPilot-Client-*-arm64-mac.zip`），将 `HearthPilot-Client.app` 拖入 `/Applications` 启动；Ad-Hoc 签名版首次打开如遇系统隔离提示，在终端执行一次 `xattr -cr /Applications/HearthPilot-Client.app` 即可。
 
 ### 1. 源码环境准备
 
