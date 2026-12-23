@@ -32,7 +32,7 @@ def concede_detection_state(fsm) -> dict:
     cfg = fsm._load_concede_config()
     rate = fsm._concede_last_rate
     uses_box = True
-    uses_box_fn = getattr(fsm, "uses_box_ai", None)
+    uses_box_fn = getattr(fsm, "effective_uses_box_ai", None) or getattr(fsm, "uses_box_ai", None)
     if callable(uses_box_fn):
         try:
             uses_box = bool(uses_box_fn())
@@ -255,7 +255,7 @@ def maybe_concede(fsm, snapshot) -> bool:
         return False
     turn = getattr(snapshot, "game_num_turns_in_play", 0)
     uses_box = True
-    uses_box_fn = getattr(fsm, "uses_box_ai", None)
+    uses_box_fn = getattr(fsm, "effective_uses_box_ai", None) or getattr(fsm, "uses_box_ai", None)
     if callable(uses_box_fn):
         try:
             uses_box = bool(uses_box_fn())

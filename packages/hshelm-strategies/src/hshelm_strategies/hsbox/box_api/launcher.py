@@ -273,7 +273,7 @@ def launch_box_for_mode(
         )
     except (PermissionError, psutil.AccessDenied):
         return _result(
-            False, "need_elevation", "权限不足或已取消授权，请以管理员身份重启炉石星舵后再试。",
+            False, "need_elevation", "权限不足或已取消授权，请以管理员身份重启 HearthPilot-Client 后再试。",
             need_elevation=True,
         )
     except Exception as exc:
@@ -296,7 +296,7 @@ def quit_box(*, exe: str = "") -> dict:
             return _result(False, "stop_timeout", "炉石盒子尚未完全退出，请稍后重试。")
         return _result(True, "stopped", "炉石盒子已退出，已检查关联的残留进程。")
     except (PermissionError, psutil.AccessDenied):
-        return _result(False, "need_elevation", "权限不足，请以管理员身份重启炉石星舵后再退出盒子。", need_elevation=True)
+        return _result(False, "need_elevation", "权限不足，请以管理员身份重启 HearthPilot-Client 后再退出盒子。", need_elevation=True)
     except Exception as exc:
         return _result(False, "error", f"退出炉石盒子失败：{exc}")
     finally:

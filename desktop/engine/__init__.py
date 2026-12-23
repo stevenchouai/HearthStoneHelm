@@ -1,4 +1,4 @@
-"""Modular, portless Python desktop engine for HearthStoneHelm (Electron IPC <-> JSON-RPC stdio)."""
+"""Modular, portless Python desktop engine for HearthPilot-Client (Electron IPC <-> JSON-RPC stdio)."""
 
 from __future__ import annotations
 

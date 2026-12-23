@@ -147,20 +147,20 @@ function buildWindowsEnvProbeFallback({
       key: 'uv',
       label: 'uv 包管理器',
       ready: Boolean(uvBin),
-      detail: uvBin ? `已就绪 (${uvBin})` : '待自动下载安装',
+      detail: uvBin ? `已就绪 (${uvBin})` : '待下载安装',
     },
     {
       key: 'op_python',
-      label: '操作层 Python 3.12 环境 (pyproject.toml)',
+      label: 'Python 3.12 运行时环境 (pyproject.toml)',
       ready: Boolean(venvPy),
-      detail: venvPy ? `已就绪 (${venvPy})` : '待自动下载安装（将自动配置 Python 3.12 虚拟环境）',
+      detail: venvPy ? `已就绪 (${venvPy})` : '待下载安装（将配置 Python 3.12 虚拟环境）',
     },
     {
       key: 'dotnet',
       label: 'HearthPilot .NET 10 SDK (>= 10.0.402)',
       ready: Boolean(dotnetBin),
       optional: true,
-      detail: dotnetBin ? `已检测到 dotnet (${dotnetBin})` : '待自动检测与安装',
+      detail: dotnetBin ? `已检测到 dotnet (${dotnetBin})` : '待检测与安装',
     },
     {
       key: 'simulator',
@@ -174,7 +174,7 @@ function buildWindowsEnvProbeFallback({
       label: 'HearthPilot 神经网络权重 (.pt)',
       ready: hasCkpt,
       optional: true,
-      detail: hasCkpt ? '已就绪' : '待自动下载',
+      detail: hasCkpt ? '已就绪' : '待下载',
     },
   ];
   const ready = Boolean(venvPy);
@@ -185,9 +185,9 @@ function buildWindowsEnvProbeFallback({
     pilot_ready: pilotReady,
     summary: ready
       ? pilotReady
-        ? '操作层与 HearthPilot 推理层全部运行依赖已就绪，可直接开始挂机'
-        : 'Windows 盒子运行环境已就绪，可按需安装 HearthPilot'
-      : '未检测到本地 Python 3.12 环境，点击下方按钮将自动下载 uv、Python 3.12 及所需依赖',
+        ? 'Python 运行时与 HearthPilot 推理层全部依赖已就绪'
+        : '基础运行环境已就绪，可按需安装 HearthPilot 离线模拟组件'
+      : '未检测到本地 Python 3.12 环境，点击下方按钮将下载 uv、Python 3.12 及所需依赖',
     components,
   };
 }
@@ -289,7 +289,7 @@ function buildWindowsBootstrapPsCommand({ scriptArgs, mirror = 'tuna' }) {
     '        return (Join-Path $destDir "uv.exe")',
     '      }',
     '    } catch {',
-    '      Write-Host "[bootstrap] 当前镜像获取 uv 失败，将自动切换下一源: $($_.Exception.Message)"',
+    '      Write-Host "[bootstrap] 当前镜像获取 uv 失败，将切换下一源: $($_.Exception.Message)"',
     '    } finally {',
     '      if (Test-Path -LiteralPath $whlPath) { Remove-Item -LiteralPath $whlPath -Force -ErrorAction SilentlyContinue }',
     '    }',
@@ -322,7 +322,7 @@ function buildWindowsBootstrapPsCommand({ scriptArgs, mirror = 'tuna' }) {
     '  }',
     '}',
     // Step 4: Clean Windows machine (no real Python, no uv) -> auto-install uv!
-    'Write-Host "[bootstrap] 未检测到本地可用 Python 3.10+ 或 uv（已跳过 Windows 商店占位别名），开始自动安装 uv..."',
+    'Write-Host "[bootstrap] 未检测到本地可用 Python 3.10+ 或 uv（已跳过 Windows 商店占位别名），开始安装 uv..."',
     '$uvBin = Install-UvFromPyPiMirror',
     'if (-not $uvBin) {',
     '  Write-Host "[bootstrap] 正在尝试 Astral 官方脚本安装 uv..."',
@@ -338,7 +338,7 @@ function buildWindowsBootstrapPsCommand({ scriptArgs, mirror = 'tuna' }) {
     '  }',
     '}',
     'if ($uvBin) { exit (Invoke-WithUv $uvBin) }',
-    'Write-Error "未能自动准备 uv 或 Python 3.12，请检查网络连接后重试（也可先安装 Python 3.12 或在终端运行 winget install --id=astral-sh.uv -e）。"',
+    'Write-Error "未能准备 uv 或 Python 3.12，请检查网络连接后重试（也可先安装 Python 3.12 或在终端运行 winget install --id=astral-sh.uv -e）。"',
     'exit 1',
   ].join('\n');
 }

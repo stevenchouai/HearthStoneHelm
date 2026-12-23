@@ -1289,6 +1289,7 @@ def test_hotkey_stop_then_restart_resumes_visible_draft_with_existing_deck(scene
     monkeypatch.setattr(state, "persist_schedule", lambda *_: None)
     monkeypatch.setattr(automation, "register_hotkey", lambda: None)
     monkeypatch.setattr(resident, "record_manual_stop", lambda *_: None)
+    monkeypatch.setattr(state, "is_process_elevated", lambda *_: False)
 
     def build(run_config, **kwargs):
         def wait(seconds):

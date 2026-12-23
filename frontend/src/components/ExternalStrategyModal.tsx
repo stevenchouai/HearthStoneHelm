@@ -229,7 +229,7 @@ export const ExternalStrategyModal: React.FC<ExternalStrategyModalProps> = ({
             children: (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <Text type="secondary" style={{ fontSize: 12.5 }}>
-                  所有外部插件以独立子进程（UTF-8 JSON-Lines + 独立 stderr 回收）隔离运行，共享超窄浮窗、拟人点击与崩溃守护。
+                  所有外部插件以独立子进程（UTF-8 JSON-Lines + 独立 stderr 回收）隔离运行，共享只读浮窗、交互适配层与崩溃守护。
                 </Text>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -329,7 +329,7 @@ export const ExternalStrategyModal: React.FC<ExternalStrategyModalProps> = ({
                     <Input
                       value={localDirPath}
                       onChange={(e) => setLocalDirPath(e.target.value)}
-                      placeholder="/path/to/my-hearthstone-bot"
+                      placeholder="/path/to/my-hearthstone-policy"
                     />
                     {typeof window !== 'undefined' && window.hsDesktop?.pickDirectory && (
                       <Button onClick={() => void handleBrowseLocalDir()}>
@@ -368,7 +368,7 @@ export const ExternalStrategyModal: React.FC<ExternalStrategyModalProps> = ({
                 </div>
 
                 <div>
-                  <Text strong>或导入第三方策略压缩包（.zip，自动 Zip Slip 安全校验）</Text>
+                  <Text strong>或导入第三方策略压缩包（.zip，含 Zip Slip 安全校验）</Text>
                   <div style={{ marginTop: 8 }}>
                     <Button
                       icon={<CloudArrowUp size={15} />}

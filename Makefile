@@ -1,10 +1,10 @@
-# HearthStoneHelm (炉石星舵) Build & Release Makefile
+# HearthPilot-Client Build & Release Makefile
 # Separates Local macOS (persistent Apple Development signing so TCC permissions survive rebuilds),
 # Remote / CI macOS Release (dedicated release identity + optional CI keychain),
 # and Windows packaging (NSIS + Portable).
 
-APP_NAME := HearthStoneHelm
-BUNDLE_ID := com.hearthstonehelm.desktop
+APP_NAME := HearthPilot-Client
+BUNDLE_ID := com.hearthpilot.client
 INSTALL_DIR := /Applications/$(APP_NAME).app
 DESKTOP_DIR := desktop
 FRONTEND_DIR := frontend
@@ -22,9 +22,9 @@ DETECTED_DEVELOPMENT_CODE_SIGN_IDENTITY := $(shell security find-identity -v -p 
 DEVELOPMENT_CODE_SIGN_IDENTITY ?= $(if $(DETECTED_DEVELOPMENT_CODE_SIGN_IDENTITY),$(DETECTED_DEVELOPMENT_CODE_SIGN_IDENTITY),-)
 
 # Remote / CI release builds require an explicit release signing identity
-# (e.g. "Developer ID Application: ..." or "HearthStoneHelm Release Signing"),
+# (e.g. "Developer ID Application: ..." or "HearthPilot-Client Release Signing"),
 # unless ALLOW_ADHOC_RELEASE=1 is passed explicitly.
-RELEASE_CODE_SIGN_IDENTITY ?= HearthStoneHelm Release Signing
+RELEASE_CODE_SIGN_IDENTITY ?= HearthPilot-Client Release Signing
 RELEASE_KEYCHAIN_PATH ?=
 ALLOW_ADHOC_RELEASE ?= 0
 CODE_SIGN_IDENTITY ?= $(DEVELOPMENT_CODE_SIGN_IDENTITY)
@@ -45,7 +45,7 @@ endif
 WIN_LOCAL_UNSIGNED ?= 0
 
 help:
-	@echo "HearthStoneHelm (炉石星舵) Makefile Targets"
+	@echo "HearthPilot-Client Makefile Targets"
 	@echo ""
 	@echo "  开发与测试:"
 	@echo "    make test               运行全部 Python 单测 + 浮窗单测 + 前端构建检查"
@@ -56,10 +56,10 @@ help:
 	@echo ""
 	@echo "  本地 macOS（固定 Apple Development 签名，重打包不掉辅助功能/录屏权限）:"
 	@echo "    make build-mac-local    快速打包本地签名版 .app（跳过 DMG 压缩）"
-	@echo "    make install-mac        本地签名打包 + ditto 安装到 /Applications/HearthStoneHelm.app"
-	@echo "    make run-mac            install-mac 并启动炉石星舵"
+	@echo "    make install-mac        本地签名打包 + ditto 安装到 /Applications/HearthPilot-Client.app"
+	@echo "    make run-mac            install-mac 并启动 HearthPilot-Client"
 	@echo "    make dmg-mac-local      本地签名打包 .dmg + .zip（含 sha256）"
-	@echo "    make reset-mac-tcc      重置本机 HearthStoneHelm 的辅助功能/录屏权限（测新手引导用）"
+	@echo "    make reset-mac-tcc      重置本机 HearthPilot-Client 的辅助功能/录屏权限（测新手引导用）"
 	@echo ""
 	@echo "  远端 / CI 流水线 macOS（与本地签名隔离）:"
 	@echo "    make release-mac        使用 RELEASE_CODE_SIGN_IDENTITY 打包发布版 macOS DMG/ZIP + sha256"
@@ -68,7 +68,7 @@ help:
 	@echo "  Windows 端（本地或 CI Windows Runner）:"
 	@echo "    make pack-win-local     快速打包本地未签名 Windows 解压版（win-unpacked）并核验 UAC 清单"
 	@echo "    make build-win-local    打包本地 Windows NSIS 安装包 + Portable 便携版（免符号链接权限）"
-	@echo "    make run-win            打包本地 win-unpacked 并启动 HearthStoneHelm.exe（标准权限按需提权）"
+	@echo "    make run-win            打包本地 win-unpacked 并启动 HearthPilot-Client.exe（标准权限按需提权）"
 	@echo "    make verify-win-manifest 校验 Windows EXE 清单为 asInvoker（按需提权）"
 	@echo "    make release-win        打包 Windows 发布产物并汇总到 dist/win/（含 SHA256SUMS.txt）"
 	@echo "    make ci-win             CI 流水线入口：跑全部单测并打包 Windows 发布产物"

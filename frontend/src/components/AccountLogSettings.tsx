@@ -76,7 +76,7 @@ export function AccountLogSettings({
         <div className="hs-account-fields">
           <div>
             <label className="hs-field-label" htmlFor={battleTagInputId}>
-              <Text type="secondary">战网昵称（含 #编号，可自动识别）</Text>
+              <Text type="secondary">战网昵称（含 #编号，支持日志识别）</Text>
             </label>
             <Input
               id={battleTagInputId}

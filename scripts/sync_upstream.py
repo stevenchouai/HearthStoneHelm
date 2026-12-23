@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upstream tracking & 3-way merge sync tool for HearthStoneHelm.
+"""Upstream tracking & 3-way merge sync tool for HearthPilot-Client.
 
 Manages BOTH upstreams declared in `UPSTREAM.json`:
 1. `HearthPilot` (`github.com/AmazingAmbudance/HearthPilot`):
@@ -404,7 +404,7 @@ def sync_arriver(
                     "git",
                     "merge-file",
                     "-L",
-                    "HearthStoneHelm (local)",
+                    "HearthPilot-Client (local)",
                     "-L",
                     f"upstream-base ({base_sha[:8]})",
                     "-L",
@@ -576,7 +576,7 @@ def _ensure_utf8_stdio() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     _ensure_utf8_stdio()
-    parser = argparse.ArgumentParser(description="HearthStoneHelm 双上游检查与三方合并同步工具")
+    parser = argparse.ArgumentParser(description="HearthPilot-Client 双上游检查与三方合并同步工具")
     parser.add_argument("--repo-root", default=str(DEFAULT_REPO_ROOT), help="仓库根目录")
     sub = parser.add_subparsers(dest="command", required=True)
 

@@ -779,7 +779,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
         if (res.training.status === 'paused') {
           message.success('训练已暂停并保存断点（优化器与对手池已保留，随时可恢复）');
         } else {
-          message.info('已发送暂停指令，将在本轮保存完成后自动暂停');
+          message.info('已发送暂停指令，将在本轮保存完成后暂停');
         }
         await fetchOverview();
         await onRefreshStatus();
@@ -885,7 +885,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
       const res = await api.stopTraining();
       if (res.ok) {
         setTraining(res.training);
-        message.info('已发送停止训练指令，已完成的轮次权重会自动保留');
+        message.info('已发送停止训练指令，已完成的轮次权重将被保留');
         await fetchOverview();
         await onRefreshStatus();
       }
@@ -1252,7 +1252,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
       setEvaluation(res.evaluation);
       void refreshJobLists();
       const countLabel = res.evaluation.batch?.total ?? targetRounds?.length ?? 1;
-      message.success(`已启动一键采样评测（共 ${countLabel} 个轮次节点，完成后自动连线）`);
+      message.success(`已启动一键采样评测（共 ${countLabel} 个轮次节点，完成后生成曲线）`);
     } catch (err) {
       message.error(err instanceof Error ? err.message : '启动曲线采样请求异常');
     } finally {
@@ -1358,8 +1358,8 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
         return;
       }
       if (res.models) setModels(res.models);
-      const deckSuffix = res.synced_deck_name ? `（已自动联动套牌「${res.synced_deck_name}」）` : '';
-      message.success(`已设为当前实战推理模型：${res.active_model?.display_name || ''}${deckSuffix}`);
+      const deckSuffix = res.synced_deck_name ? `（已同步联动套牌「${res.synced_deck_name}」）` : '';
+      message.success(`已设为当前推理模型：${res.active_model?.display_name || ''}${deckSuffix}`);
       await onRefreshStatus();
       await onRefreshPilot();
     } catch (err) {
@@ -1863,7 +1863,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
                           mode === 'online'
                             ? `，累计约 ${plan?.total_games ?? gamesPerRound * rounds} 局`
                             : ''
-                        }；每完成一轮都会自动落盘保存最新权重。`}
+                        }；每完成一轮都会落盘保存最新权重。`}
                       >
                         <span className="hs-help-dot">?</span>
                       </Tooltip>
@@ -1936,7 +1936,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
                                 size="small"
                                 disabled={isTrainingRunning}
                                 style={{ marginTop: 4 }}
-                                placeholder="留空自动使用最近一次本地模拟生成的 rollouts 目录"
+                                placeholder="留空默认使用最近一次本地模拟生成的 rollouts 目录"
                                 value={rolloutDir}
                                 onChange={(e) => setRolloutDir(e.target.value)}
                               />
@@ -2008,7 +2008,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
                               maxLength={64}
                               disabled={isTrainingRunning}
                               style={{ marginTop: 4 }}
-                              placeholder="留空自动按卡组与时间命名"
+                              placeholder="留空默认按卡组与时间命名"
                               value={customModelName}
                               onChange={(e) => setCustomModelName(e.target.value)}
                             />
@@ -2107,7 +2107,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
                           <Input
                             disabled={isTrainingRunning}
                             maxLength={48}
-                            placeholder="卡组名称（若粘贴带 ### 标题的炉石套牌将自动识别）"
+                            placeholder="卡组名称（若粘贴带 ### 标题的炉石套牌将智能识别）"
                             value={customDeckName}
                             onChange={(e) => setCustomDeckName(e.target.value)}
                           />
@@ -2229,7 +2229,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
                               setOpponentMode(v as 'auto' | 'builtin' | 'paste')
                             }
                             options={[
-                              { value: 'auto', label: '自动从内置卡组池匹配（推荐）' },
+                              { value: 'auto', label: '从内置卡组池智能匹配（推荐）' },
                               { value: 'builtin', label: '指定内置对手卡组' },
                               { value: 'paste', label: '粘贴对手套牌码' },
                             ]}
@@ -2427,7 +2427,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
                         </Tooltip>
                         <Popconfirm
                           title="确定停止当前训练？"
-                          description="已完成轮次保存的模型权重会自动保留，当前未完成轮次将立即中止。"
+                          description="已完成轮次保存的模型权重将被保留，当前未完成轮次将立即中止。"
                           okText="停止训练"
                           okButtonProps={{ danger: true }}
                           cancelText="继续训练"
@@ -3835,7 +3835,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
                       )}
 
                       {selectedManagedModel.is_portable ? (
-                        <Tooltip title="便携推理包（.zip）仅支持实战挂机与配对评测，不支持作为续训起点">
+                        <Tooltip title="便携推理包（.zip）仅支持推理与配对评测，不支持作为续训起点">
                           <Button icon={<Play size={13} />} disabled>
                             作为起始权重继续训练
                           </Button>
@@ -3980,8 +3980,8 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
             style={{ borderRadius: 10, fontSize: 12 }}
             message={
               importTargetRole === 'start_weight'
-                ? '导入的 .pt 文件将通过 HearthPilot 网络架构校验，并自动选为本次训练的起始权重（不会自动替换当前实战推理模型）。'
-                : '支持单文件权重 (.pt)、便携推理模型包 (.zip，免源码直接挂机与评测) 或「备份整次训练」压缩包 (.zip)，导入不会覆盖当前推理模型。'
+                ? '导入的 .pt 文件将通过 HearthPilot 网络架构校验，并设为本次训练的起始权重（不会替换当前推理模型）。'
+                : '支持单文件权重 (.pt)、便携推理模型包 (.zip，免源码直接推理与评测) 或「备份整次训练」压缩包 (.zip)，导入不会覆盖当前推理模型。'
             }
           />
 
@@ -4022,7 +4022,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
             <Text type="secondary" style={{ fontSize: 12 }}>
               {importFile
                 ? `文件大小 ${(importFile.size / (1024 * 1024)).toFixed(2)} MB（点击可重新选择）`
-                : '系统将自动验证张量词表与 AutoStoneNet 网络层兼容性'}
+                : '系统将验证张量词表与 AutoStoneNet 网络层兼容性'}
             </Text>
           </div>
 
@@ -4054,7 +4054,7 @@ export const ModelTrainingPanel: React.FC<ModelTrainingPanelProps> = ({
       >
         <div style={{ marginTop: 10 }}>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            新名称将同步更新至模型管理、起始权重下拉框、效果评测及作战中枢（最多 64 个字符）：
+            新名称将同步更新至模型管理、起始权重下拉框、效果评测及 AI 实测台（最多 64 个字符）：
           </Text>
           <Input
             maxLength={64}

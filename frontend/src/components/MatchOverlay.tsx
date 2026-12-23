@@ -13,7 +13,7 @@ function HudHeader({ status, idle, children }: { status: string; idle?: boolean;
   return (
     <header>
       <img src="./logo.png" width="18" height="18" alt="" />
-      <strong>炉石星舵</strong>
+      <strong>HPC</strong>
       <span className="hud-live" data-idle={idle || undefined}>{status}</span>
       {children}
     </header>
@@ -157,13 +157,13 @@ function useOverlayLayoutSync(
 function MatchPanel({ data }: { data: Extract<OverlayData, { kind: 'match' }> }) {
   const panel = useRef<HTMLElement>(null);
   const { dark, automatic, compact, standby, statusHint, phase, turn, deck, plan, operations, events } = data;
-  const { stopping, error, stop } = useOverlayStop(data.id, automatic, false);
+  const { stopping, error, stop } = useOverlayStop(data.id, automatic, Boolean(data.arena));
 
   const [first, ...next] = plan.steps;
   const fallbackAdvice = standby
     ? statusHint || '备战中，等待进入对局…'
     : phase === '对手回合'
-      ? (automatic ? '等待对手操作，我方回合自动接管' : '等待对手操作，轮到我方自动更新推荐')
+      ? (automatic ? '等待对手操作，轮到我方回合继续实测' : '等待对手操作，轮到我方刷新推理参考')
       : phase === '起手换牌'
         ? '正在分析起手手牌并准备换牌…'
         : '等待推荐…';
@@ -174,7 +174,7 @@ function MatchPanel({ data }: { data: Extract<OverlayData, { kind: 'match' }> })
   return (
     <ConfigProvider theme={{ algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm }}>
       <aside className="match-hud" data-compact={compact || undefined} ref={panel}>
-        <HudHeader status={automatic ? '挂机' : '只读'}>
+        <HudHeader status={automatic ? (data.stopAfterGame ? '本局停' : '实测') : '只读'}>
           {automatic && (
             <Button danger size="small" loading={stopping} icon={<Stop size={11} weight="fill" />}
               onClick={stop}>
@@ -268,6 +268,7 @@ function ArenaDraftPanel({ data }: { data: Extract<OverlayData, { kind: 'arena' 
     sidebar?.left,
     sidebar?.top,
     sidebar?.width,
+    data.cards.length > 0,
   ]);
 
   const isHeroPhase = data.phase === 'HERO_PICK';
@@ -282,7 +283,7 @@ function ArenaDraftPanel({ data }: { data: Extract<OverlayData, { kind: 'arena' 
     .filter((card) => !card.chosen)
     .sort((a, b) => b.final_score - a.final_score)[0];
 
-  const badge = !data.active ? '待机' : automatic ? '挂机' : '只读';
+  const badge = !data.active ? '待机' : automatic ? (data.stopAfterGame ? '本局停' : '实测') : '只读';
   const advice = standby
     ? data.entryRequired
       ? '等待手动入场'
@@ -295,10 +296,10 @@ function ArenaDraftPanel({ data }: { data: Extract<OverlayData, { kind: 'arena' 
 
   const standbyHint = data.entryRequired
     ? data.active
-      ? data.statusDetail || '请在炉石手动入场，选牌会自动继续。'
+      ? data.statusDetail || '请在炉石手动入场，进入选牌画面后继续。'
       : '请在炉石入场后开启选牌。'
     : !data.active
-      ? '在星舵作战中枢开启只读助手或自动选牌。'
+      ? '在 AI 实测台开启只读助手或选牌实测。'
       : '';
 
   const sidebarStyle: CSSProperties | undefined = sidebar
@@ -342,7 +343,11 @@ function ArenaDraftPanel({ data }: { data: Extract<OverlayData, { kind: 'arena' 
             attention={standby && data.entryRequired}
             metric={!standby && (
               <small>
-                {rateLabel} <b>{recommended?.base_winrate == null ? '—' : `${recommended.base_winrate.toFixed(1)}%`}</b>
+                {recommended?.source === 'hsbox_dom' && recommended?.base_winrate == null ? (
+                  <>盒子推荐 <b>{recommended.final_score.toFixed(1)}%</b></>
+                ) : (
+                  <>{rateLabel} <b>{recommended?.base_winrate == null ? '—' : `${recommended.base_winrate.toFixed(1)}%`}</b></>
+                )}
               </small>
             )}
             detail={!compact && (
@@ -429,7 +434,7 @@ function ArenaDraftPanel({ data }: { data: Extract<OverlayData, { kind: 'arena' 
                       <span className="arena-plaque-name" title={pkgTitle}>{pkgTitle}</span>
                       <span className="arena-plaque-wr">
                         {card.base_winrate == null
-                          ? '离线估分'
+                          ? (card.source === 'hsbox_dom' ? '盒子DOM' : '离线估分')
                           : `${card.base_winrate.toFixed(1)}%`}
                       </span>
                     </div>

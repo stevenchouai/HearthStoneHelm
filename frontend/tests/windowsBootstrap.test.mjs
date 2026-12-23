@@ -129,7 +129,7 @@ test('Windows portable NSIS patch eliminates redundant CopyFiles pass, caches by
   const patchRel = pkg?.pnpm?.patchedDependencies?.['app-builder-lib@25.1.8'];
   assert.equal(patchRel, 'patches/app-builder-lib@25.1.8.patch');
   assert.equal(pkg?.build?.portable?.requestExecutionLevel, 'user');
-  assert.equal(pkg?.build?.portable?.unpackDirName, 'HearthStoneHelm-portable');
+  assert.equal(pkg?.build?.portable?.unpackDirName, 'HearthPilot-Client-portable');
 
   const patchText = fs.readFileSync(path.join(desktopDir, patchRel), 'utf8');
   // 1. Direct 7z extraction without $PLUGINSDIR\7z-out -> CopyFiles double-write

@@ -2,16 +2,16 @@
 
 **简体中文** · [English](README_EN.md)
 
-HearthStoneHelm 官方非神经网络策略插件包，包含 Windows 炉石盒子驱动与轻量级纯规则防烧绳策略。
+> **来源与用途说明**：本包仅供 Python 博弈算法学习与离线策略评测交流；其中的非规则外部信息源适配器代码系从开源上游 `hslegend-arriver` 迁移而来，仅作接口适配与工程架构参考。
 
-## 内置策略模块
+HearthPilot-Client 非神经网络策略参考包，包含零依赖的纯 Python 启发式基准策略与历史迁移的外部适配器模块。
 
-- `hshelm_strategies.hsbox`：
-  - **盒子 DOM 模式 (`box_api/*`)**：通过 Chromium DevTools Protocol（端口 `9222`）直读网易炉石传说盒子（`HSAng.exe`）推荐动作与胜率，支持按需 UAC 提权拉起、重启与断线自愈守护。
-  - **盒子 OCR 模式 (`ocr/*`)**：基于 PaddleOCR / Apple Vision 实时识别盒子推荐面板，支持自定义区域框选与校验。
-  - **协议封装**：提供标准 `HsBoxStrategy(StrategyProvider)` 适配器。
-- `hshelm_strategies.rules`：纯 Python 启发式规则策略（`rule:tempo`、`rule:aggro`、`rule:control`、`rule:midrange`），内置斩杀检测、随从交换估值、换牌与抉择评分（零 GPU / 零 .NET 依赖，同时作为外部插件超时时的毫秒级防烧绳兜底策略）。
+## 包含模块
+
+- `hshelm_strategies.rules`：纯 Python 启发式基准策略集（`rule:tempo`、`rule:aggro`、`rule:control`、`rule:midrange`），内置斩杀搜索、随从交换估值、留牌与抉择评分（零 GPU / 零 `.NET` 依赖，适合作为离线模拟器对比实验的轻量级基准对手）。
+- `hshelm_strategies.arena`：公开统计数据解析与竞技场选牌评分算法研究模块（含 Bayesian 胜率收缩、L2 岭回归拟合、曲线与协同启发式评估，以及可选的外部选牌数据适配）。
+- `hshelm_strategies.hsbox`：迁移自上游 `hslegend-arriver` 的历史外部信息源适配代码封装（提供 `StrategyProvider` 接口映射示例，仅作代码结构研究参考）。
 
 ## 开源协议
 
-本模块包含源自 GPL-3.0 上游基线（`HSLegendArriver`）的盒子驱动代码，遵循 [GNU General Public License v3.0 (GPL-3.0)](LICENSE)。
+本模块包含源自 GPL-3.0 上游基线（`HSLegendArriver`）的外部适配器代码，遵循 [GNU General Public License v3.0 (GPL-3.0)](LICENSE)。

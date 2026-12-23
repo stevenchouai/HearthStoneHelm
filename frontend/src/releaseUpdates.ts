@@ -1,5 +1,6 @@
-const GITHUB_RELEASES = 'https://github.com/xingbofeng/HearthStoneHelm/releases';
-const LATEST_RELEASE_API = 'https://api.github.com/repos/xingbofeng/HearthStoneHelm/releases/latest';
+const GITHUB_RELEASES = 'https://github.com/xingbofeng/HearthPilot-Client/releases';
+const LATEST_RELEASE_API = 'https://api.github.com/repos/xingbofeng/HearthPilot-Client/releases/latest';
+const LEGACY_RELEASE_API = 'https://api.github.com/repos/xingbofeng/HearthStoneHelm/releases/latest';
 
 const versionPattern = /^v?(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?(?:\+[\w.-]+)?$/i;
 
@@ -30,16 +31,25 @@ export function compareStableRelease(
   const status = difference > 0 || (!difference && current[4])
     ? 'available'
     : difference < 0 ? 'ahead' : 'current';
-  const installer = platform === 'win32'
-    ? `HearthStoneHelm-Setup-${version}-win-x64.exe`
-    : platform === 'darwin' ? `HearthStoneHelm-${version}-arm64.dmg` : undefined;
+  const candidates = platform === 'win32'
+    ? [
+        `HearthPilot-Client-Setup-${version}-win-x64.exe`,
+        `HearthStoneHelm-Setup-${version}-win-x64.exe`,
+      ]
+    : platform === 'darwin'
+      ? [
+          `HearthPilot-Client-${version}-arm64.dmg`,
+          `HearthStoneHelm-${version}-arm64.dmg`,
+        ]
+      : [];
+  const matchedInstaller = candidates.find((name) => release.assets?.some((asset) => asset.name === name));
   const releaseTag = encodeURIComponent(tag);
   return {
     version,
     status,
     releaseUrl: `${GITHUB_RELEASES}/tag/${releaseTag}`,
-    installerUrl: installer && release.assets?.some((asset) => asset.name === installer)
-      ? `${GITHUB_RELEASES}/download/${releaseTag}/${installer}`
+    installerUrl: matchedInstaller
+      ? `${GITHUB_RELEASES}/download/${releaseTag}/${matchedInstaller}`
       : undefined,
   };
 }
@@ -80,15 +90,22 @@ export async function getLatestStableRelease(
     }
     return compareStableRelease(currentVersion, res, platform);
   }
-  let response: Response;
-  try {
-    response = await fetch(LATEST_RELEASE_API, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-      headers: { Accept: 'application/vnd.github+json' },
-    });
-  } catch {
-    throw new Error('无法连接 GitHub，请稍后重试。');
+  let response: Response | null = null;
+  for (const apiUrl of [LATEST_RELEASE_API, LEGACY_RELEASE_API]) {
+    try {
+      const candidate = await fetch(apiUrl, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      response = candidate;
+      if (candidate.ok || candidate.status !== 404) break;
+    } catch {
+      if (apiUrl === LEGACY_RELEASE_API) {
+        throw new Error('无法连接 GitHub，请稍后重试。');
+      }
+    }
   }
+  if (!response) throw new Error('无法连接 GitHub，请稍后重试。');
   if (response.status === 404) throw new Error('GitHub 暂无可用的稳定版。');
   if (!response.ok) throw new Error(`暂时无法查询 GitHub 稳定版（HTTP ${response.status}）。`);
   return compareStableRelease(currentVersion, await response.json(), platform);

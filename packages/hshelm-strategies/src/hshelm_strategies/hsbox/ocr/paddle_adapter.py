@@ -40,22 +40,31 @@ def get_shared_ocr_adapter() -> "PaddleOcrAdapter":
 def _recommended_threads() -> int:
     """按机器实际情况推荐 OpenMP/MKL 线程数。
 
-    优先取物理核数（超线程对 paddle CPU 推理基本无收益，用满会与
-    游戏/盒子抢核）；无法取到时按逻辑核折半。上下限由配置的
-    ocr_thread_min（默认 4）与 ocr_thread_max（默认 6）约束，防止高核数
-    机器上 per-thread OpenMP/MKL 缓冲池成倍吃内存。
+    必须为炉石传说、网易盒子与桌面客户端预留至少 2 个逻辑核（例如 6 核 6 线程的
+    i5-9600KF 若开满 6 线程，OpenMP 忙等会与炉石/盒子激烈抢核，导致单帧 OCR 暴涨至
+    15~28s 并拖慢 /api/status 与停止指令）。高核数机器仍受 ocr_thread_max 约束，
+    避免 per-thread 缓冲池成倍吃内存。
     """
     cfg = RecommendationConfig()
     minimum = max(1, int(getattr(cfg, "ocr_thread_min", 4) or 4))
     maximum = max(minimum, int(getattr(cfg, "ocr_thread_max", 6) or 6))
+    logical = os.cpu_count() or 0
+    physical = None
     try:
         import psutil
+
         physical = psutil.cpu_count(logical=False)
-        if physical:
-            return max(minimum, min(maximum, int(physical)))
+        if not logical:
+            logical = psutil.cpu_count(logical=True) or 0
     except Exception:
         pass
-    logical = os.cpu_count() or minimum
+    if logical and logical <= 8:
+        # 6 核 6 线程等无超线程或低逻辑核 CPU：至多占用半数~总核-2（最低 2 核），避免卡死游戏与 RPC
+        headroom = 3 if (physical and physical == logical and logical <= 6) else max(2, logical - 2)
+        return max(1, min(maximum, headroom))
+    if physical:
+        return max(minimum, min(maximum, int(physical)))
+    logical = logical or minimum
     return max(minimum, min(maximum, logical // 2))
 
 

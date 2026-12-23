@@ -225,7 +225,7 @@ def maybe_recycle(
             if should_warn:
                 print_info.warn_print(
                     f"[WARN] 内存占用偏高（{rss:.0f} MB），"
-                    f"建议重启炉石星舵应用释放内存")
+                    f"建议重启 HearthPilot-Client 应用释放内存")
         return "recycled"
     except Exception:
         return "unavailable"
@@ -289,7 +289,7 @@ def note_game_end(on_recycle=None, rss_reader=rss_mb):
         if rss >= effective_warn_mb:
             print_info.warn_print(
                 f"[WARN] 内存占用偏高（{rss:.0f} MB），"
-                f"建议重启炉石星舵应用释放内存")
+                f"建议重启 HearthPilot-Client 应用释放内存")
     except Exception:
         # 观测 / 日志失败一律不外溢：每局收尾不能被内存观测打断。
         pass

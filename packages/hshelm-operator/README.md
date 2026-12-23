@@ -2,18 +2,20 @@
 
 **简体中文** · [English](README_EN.md)
 
-跨平台（macOS Apple Silicon & Windows x64）《炉石传说》实机感知与操作执行层 SDK（零 PyTorch 依赖、零 .NET 依赖、零硬编码策略）。
+> **来源与用途说明**：本包核心日志解析与桌面交互适配代码**搬运并重构自开源社区项目 [`hslegend-arriver`](https://gitee.com/donaldyip/hslegend-arriver)、`HSArriver-Moyu` 与 `AutoHS`**，仅用于 Python 工程架构学习、离线 `Power.log` 状态机回放研究及只读决策分析，严禁用于任何商业用途或违反游戏用户协议的行为。
 
-## 核心模块
+零 PyTorch 依赖、零 `.NET` 依赖的跨平台（macOS Apple Silicon & Windows x64）日志感知、状态机解析与外部策略运行桥接层。
 
-- `perception/`：`Power.log` / `Decks.log` 增量状态机（`LogState`）、卡牌库解析（`card_catalog`）、战网昵称与日志目录自动识别、内置 SQLite 并发配置存储（`config_store.py`），以及规范化 `GameObservation` 适配器。
-- `viewport/`：macOS Quartz 与 Windows Win32 窗口跟踪、`16:9` / `16:10` 坐标映射、小窗口自适应模板匹配、ROI 区域校准与屏幕截取。
-- `actuator/`：拟人化贝塞尔鼠标驱动（`click_driver` 与 10 模块 `humanization` 拟真交互）、对局有限状态机（`fsm_action`）、大厅与选牌入口识别（`battle_entry`）及统一操作层（`OperationLayer`）。
-- `guardian/`：特征卡组与低胜率认输规则、炉石存活与断线/热更自动恢复、内存监控、诊断导出与环境自检。
-- `runtime/`：`HearthstoneLiveEnv`、无死锁外部策略子进程运行器（`SubprocessStrategyRunner`）、远程 HTTP 策略客户端（`RemoteHttpStrategyRunner`）、插件注册管理（`PluginRegistryManager`）与协议桥接（`ProtocolEngineBridge`）。
-- `telemetry/`：结构化对局日志、实时动作流、日志分级与持久化累计战绩。
-- `assets/`：随包内置的 `cards.json`、`card_rules.json` 与 UI 模板图片。
-- `cli.py`：`hshelm` 命令行工具（`play`、`inspect-plugin`、`replay-log`、`doctor`）。
+## 模块结构
+
+- `perception/`：`Power.log` / `Decks.log` / `Arena.log` 增量状态机解析（`LogState`）、卡牌元数据检索（`card_catalog`）、内置 SQLite 并发配置持久化（`config_store.py`），以及规范化 `GameObservation` 适配器。
+- `viewport/`：macOS Quartz 与 Windows Win32 窗口几何映射参考（`16:9` / `16:10` 坐标换算与基础视觉工具）。
+- `actuator/`：搬运自上游开源项目 `hslegend-arriver` / `AutoHS` 的有限状态机与统一适配层代码（保留用于结构学习与离线回放验证）。
+- `guardian/`：进程存活监测、内存监控、诊断日志打包导出与运行环境自检（`selfcheck`）。
+- `runtime/`：无死锁外部策略子进程运行器（`SubprocessStrategyRunner`）、远程 HTTP 策略客户端（`RemoteHttpStrategyRunner`）、插件注册管理（`PluginRegistryManager`）与协议桥接（`ProtocolEngineBridge`）。
+- `telemetry/`：结构化对局日志流、分级过滤器与本地统计持久化。
+- `assets/`：随包内置的 `cards.json` 与 `card_rules.json` 元数据。
+- `cli.py`：`hshelm` 命令行工具（`inspect-plugin`、`replay-log`、`doctor` 等）。
 
 ## 开源协议
 

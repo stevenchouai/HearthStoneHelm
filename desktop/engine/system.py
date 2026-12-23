@@ -104,7 +104,7 @@ def is_process_running_by_names(names: tuple[str, ...]) -> bool:
         exact = {n.strip().lower().removesuffix(".exe").removesuffix(".app") for n in names if n}
         for p in psutil.process_iter(["name"]):
             raw = str((p.info or {}).get("name") or "").strip().lower()
-            if not raw or "hearthstonehelm" in raw or "hearthhelm" in raw or "炉石星舵" in raw:
+            if not raw or "hearthpilot-client" in raw or "hearthstonehelm" in raw or "hearthhelm" in raw or "炉石星舵" in raw:
                 continue
             norm = raw.removesuffix(".exe").removesuffix(".app")
             if norm in exact:
@@ -206,9 +206,9 @@ def live_services_snapshot(cfg: dict[str, Any], hotkey_ok: bool) -> list[dict[st
         if st == "running":
             if dom_enabled:
                 detail = (
-                    f"炉石盒子运行中（DOM 端口 {box_st['port']} 已就绪）"
+                    "炉石盒子运行中（DOM 通道已就绪）"
                     if box_st.get("cdp_ready")
-                    else f"炉石盒子运行中，但 DOM 端口 {box_st['port']} 未就绪（点「启动盒子」重启开启）"
+                    else "炉石盒子运行中，但 DOM 通道未就绪（点「启动盒子」重启开启）"
                 )
             else:
                 detail = "炉石盒子运行中（OCR 模式）"
@@ -313,7 +313,7 @@ def api_env_install(body: Optional[dict[str, Any]] = None) -> tuple[dict[str, An
         return {"ok": False, "error": "内置运行环境由安装包提供"}, 409
     body = body or {}
     if getattr(state.CTRL, "automation_thread", None) is not None:
-        return {"ok": False, "error": "自动化对战正在运行中，请先停止后再执行环境安装"}, 409
+        return {"ok": False, "error": "AI 实测正在运行中，请先停止后再执行环境安装"}, 409
     mirror = str(body.get("mirror") or "tuna").strip().lower()
     force_sync = bool(body.get("force_sync", True))
     force_rebuild = bool(body.get("force_rebuild", False))
@@ -331,13 +331,18 @@ def api_env_install(body: Optional[dict[str, Any]] = None) -> tuple[dict[str, An
 
 
 # ---------------------------------------------------------------- Live Match & Status Snapshot
-def _concede_detect_state() -> dict[str, Any]:
+def _concede_detect_state(arena_battling: bool = False) -> dict[str, Any]:
     with state.CTRL.lock:
         fsm = state.CTRL.fsm
         running = state.CTRL.automation_thread is not None
         active_in_match = bool(
             running and fsm is not None and getattr(fsm, "FSM_state", "") in ("Choosing Card", "Battling")
         )
+    if not active_in_match and arena_battling:
+        arena_fsm = sys.modules.get("hshelm_operator.actuator.fsm_action")
+        if arena_fsm is not None and getattr(arena_fsm, "FSM_state", "") in ("Choosing Card", "Battling"):
+            fsm = arena_fsm
+            active_in_match = True
     if active_in_match and fsm is not None and hasattr(fsm, "concede_detection_state"):
         try:
             return fsm.concede_detection_state()
@@ -424,7 +429,7 @@ def game_window_bounds() -> Optional[dict[str, Any]]:
                     fg_title = str(win32gui.GetWindowText(fg) or "")
                 except Exception:
                     fg_title = ""
-                if fg_title == "炉石星舵 · 对局":
+                if fg_title in ("HPC · 对局", "HearthPilot-Client · 对局", "炉石星舵 · 对局"):
                     allow = True
                 elif _win_window_process_name(fg) in ("hsang.exe", "hearthstone.exe"):
                     allow = True
@@ -523,6 +528,30 @@ def status_snapshot() -> dict[str, Any]:
         }
     arena_status = arena.arena_brief_snapshot()
     draft_overlay = arena_status.get("draft_overlay")
+    # 竞技场对局实测进行中：把活跃中的 fsm_action 实时局面透出到 status.match，
+    # 让对局浮窗无缝展示回合、推荐路线、实时胜率与操作日志，且停止按钮路由到竞技场。
+    if match is None and arena_status.get("running") and arena_status.get("stage") == "battling":
+        arena_fsm = sys.modules.get("hshelm_operator.actuator.fsm_action")
+        if arena_fsm is not None:
+            arena_fsm_state = str(getattr(arena_fsm, "FSM_state", "") or "")
+            live = getattr(arena_fsm, "log_state", None)
+            combat_key = str(arena_status.get("combat_strategy") or "")
+            match = {
+                "id": f"arena:{int(getattr(live, 'game_generation', 0) or 0)}",
+                "arena": True,
+                "mulligan": arena_fsm_state == "Choosing Card",
+                "combat_strategy": combat_key,
+                "stop_after_game": bool(arena_status.get("stop_after_game")),
+            }
+            try:
+                if live and getattr(live, "available", False):
+                    match.update(turn=live.game_num_turns_in_play, our_turn=live.is_my_turn)
+            except (KeyError, ValueError, TypeError):
+                pass
+            active_match = True
+            t_begin = float(getattr(arena_fsm, "time_begin", 0.0) or 0.0)
+            if t_begin > 0:
+                elapsed = max(0, int(time.time() - t_begin))
     if (
         not (running or starting or advisor or arena_status["running"] or arena_status["starting"])
         and not (state.ENTER_STATE.get("running") or state.RESTART_STATE.get("running") or resident.is_arm_running())
@@ -566,7 +595,9 @@ def status_snapshot() -> dict[str, Any]:
         "schedule_start": start_iso,
         "schedule_end": end_iso,
         "concede": cfg.get("auto_concede") or dict(cfg_mod.DEFAULT_AUTO_CONCEDE),
-        "concede_detect": _concede_detect_state(),
+        "concede_detect": _concede_detect_state(
+            arena_battling=bool(arena_status.get("running") and arena_status.get("stage") == "battling")
+        ),
         "auto_surrender": cfg.get("auto_surrender") or dict(cfg_mod.DEFAULT_AUTO_SURRENDER),
         "surrenders": settings.surrender_state(),
         "rank_stop": settings.rank_stop_state(),
@@ -691,52 +722,66 @@ def api_check_release_update() -> tuple[dict[str, Any], int]:
     import urllib.error
     import urllib.request
 
-    latest_web = "https://github.com/xingbofeng/HearthStoneHelm/releases/latest"
-    latest_api = "https://api.github.com/repos/xingbofeng/HearthStoneHelm/releases/latest"
-    headers = {"User-Agent": "HearthStoneHelm"}
+    repo_candidates = (
+        "xingbofeng/HearthPilot-Client",
+        "xingbofeng/HearthStoneHelm",
+    )
+    headers = {"User-Agent": "HearthPilot-Client"}
 
-    for method in ("HEAD", "GET"):
+    for repo_slug in repo_candidates:
+        latest_web = f"https://github.com/{repo_slug}/releases/latest"
+        for method in ("HEAD", "GET"):
+            try:
+                req = urllib.request.Request(latest_web, method=method, headers=headers)
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    final_url = str(resp.geturl() or "")
+                    m = re.search(r"/releases/tag/([^/?#]+)", final_url)
+                    if m:
+                        tag = urllib.request.unquote(m.group(1))
+                        return {
+                            "ok": True,
+                            "tag_name": tag,
+                            "release_url": final_url,
+                            "draft": False,
+                            "prerelease": False,
+                        }, 200
+            except urllib.error.HTTPError as exc:
+                if exc.code == 405 and method == "HEAD":
+                    continue
+                if exc.code == 404:
+                    break
+            except Exception:
+                break
+
+    last_http_error: int | None = None
+    for repo_slug in repo_candidates:
+        latest_web = f"https://github.com/{repo_slug}/releases/latest"
+        latest_api = f"https://api.github.com/repos/{repo_slug}/releases/latest"
         try:
-            req = urllib.request.Request(latest_web, method=method, headers=headers)
+            req = urllib.request.Request(
+                latest_api,
+                headers={**headers, "Accept": "application/vnd.github+json"},
+            )
             with urllib.request.urlopen(req, timeout=8) as resp:
-                final_url = str(resp.geturl() or "")
-                m = re.search(r"/releases/tag/([^/?#]+)", final_url)
-                if m:
-                    tag = urllib.request.unquote(m.group(1))
-                    return {
-                        "ok": True,
-                        "tag_name": tag,
-                        "release_url": final_url,
-                        "draft": False,
-                        "prerelease": False,
-                    }, 200
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                return {
+                    "ok": True,
+                    "tag_name": str(data.get("tag_name") or ""),
+                    "release_url": str(data.get("html_url") or latest_web),
+                    "draft": bool(data.get("draft")),
+                    "prerelease": bool(data.get("prerelease")),
+                    "assets": list(data.get("assets") or ()),
+                }, 200
         except urllib.error.HTTPError as exc:
-            if exc.code == 405 and method == "HEAD":
+            last_http_error = exc.code
+            if exc.code == 404:
                 continue
+            return {"ok": False, "error": f"暂时无法查询 GitHub 稳定版（HTTP {exc.code}）。"}, 502
         except Exception:
-            break
-
-    try:
-        req = urllib.request.Request(
-            latest_api,
-            headers={**headers, "Accept": "application/vnd.github+json"},
-        )
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            return {
-                "ok": True,
-                "tag_name": str(data.get("tag_name") or ""),
-                "release_url": str(data.get("html_url") or latest_web),
-                "draft": bool(data.get("draft")),
-                "prerelease": bool(data.get("prerelease")),
-                "assets": list(data.get("assets") or ()),
-            }, 200
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return {"ok": False, "error": "GitHub 暂无可用的稳定版。"}, 404
-        return {"ok": False, "error": f"暂时无法查询 GitHub 稳定版（HTTP {exc.code}）。"}, 502
-    except Exception:
-        return {"ok": False, "error": "无法连接 GitHub，请稍后重试。"}, 502
+            continue
+    if last_http_error == 404:
+        return {"ok": False, "error": "GitHub 暂无可用的稳定版。"}, 404
+    return {"ok": False, "error": "无法连接 GitHub，请稍后重试。"}, 502
 
 
 def api_export_diagnostics() -> tuple[dict[str, Any], int]:
@@ -748,7 +793,7 @@ def api_export_diagnostics() -> tuple[dict[str, Any], int]:
 
     ts_label = datetime.now().strftime("%Y%m%d-%H%M%S")
     diag_dir = state.ROOT / "logs" / "diagnostics"
-    dst = diag_dir / f"hearthstonehelm-diag-{ts_label}.zip"
+    dst = diag_dir / f"hearthpilot-client-diag-{ts_label}.zip"
 
     ctx = diag_context.get()
     session_id = str(ctx.get("session") or f"ui-{ts_label}")
@@ -788,7 +833,7 @@ def api_export_diagnostics() -> tuple[dict[str, Any], int]:
         res = export_v3_bundle(
             dst,
             session_id=session_id,
-            meta={"app": "HearthStoneHelm", "session": session_id},
+            meta={"app": "HearthPilot-Client", "session": session_id},
             env_info=env_info,
             incidents=[],
             runtime_dir=runtime_dir if runtime_dir.is_dir() else None,

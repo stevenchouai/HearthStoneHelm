@@ -17,23 +17,23 @@ function permissionRows(macOS27: boolean): PermissionRow[] {
     return [
       {
         key: 'accessibility',
-        title: '辅助功能（系统与应用保护覆盖）',
+        title: '辅助功能（系统与应用保护覆盖，可选）',
         description:
-          'macOS 27 起在「系统设置 → 隐私与安全性 → 系统与应用保护覆盖」中授权：点 + 添加 HearthStoneHelm → Override System Protections → 逐条确认 → Allow。',
+          '仅调试上游适配层时需要（纯离线训练与评测可跳过）。macOS 27 起在「系统设置 → 隐私与安全性 → 系统与应用保护覆盖」中授权：点 + 添加 HearthPilot-Client → Override System Protections → 逐条确认 → Allow。',
         Icon: CursorClick,
       },
       {
         key: 'screen',
-        title: '屏幕录制',
+        title: '屏幕录制（可选）',
         description:
-          '在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中开启 HearthStoneHelm。若开关已开仍显示未授权：点列表下方 − 删除该条目，再用 + 重新添加（升级新版后授权仍绑定旧签名，系统不会自动刷新）。',
+          '用于本地窗口坐标与画面识别学习研究（纯离线训练可跳过）。在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中开启 HearthPilot-Client；若开关已开仍未生效，先点 − 删除旧条目再用 + 重新添加。',
         Icon: MonitorPlay,
       },
     ];
   }
   return [
-    { key: 'accessibility', title: '辅助功能', description: '允许炉石星舵在游戏窗口中点击和使用快捷键。', Icon: CursorClick },
-    { key: 'screen', title: '屏幕录制', description: '读取游戏画面，识别按钮、卡牌和对局状态。', Icon: MonitorPlay },
+    { key: 'accessibility', title: '辅助功能（可选）', description: '仅在调试迁移自前人开源项目的交互适配层时需要；纯离线模型训练与评测无需此权限。', Icon: CursorClick },
+    { key: 'screen', title: '屏幕录制（可选）', description: '用于本地窗口坐标定位与画面识别学习研究；纯离线模型训练与评测无需此权限。', Icon: MonitorPlay },
   ];
 }
 
@@ -78,10 +78,12 @@ export function InitializationPage({ onComplete }: { onComplete: (trainingOnly: 
     <section className="hs-permissions" aria-labelledby="permission-title">
       <ShieldCheck size={42} weight="duotone" color="var(--hs-accent)" />
       <Typography.Title level={2} id="permission-title">
-        {ready ? '系统授权已完成' : '允许炉石星舵操作游戏'}
+        {ready ? '系统授权已完成' : 'macOS 系统权限配置（可选）'}
       </Typography.Title>
       <Typography.Text type="secondary">
-        {ready ? '可以进入作战中枢了。' : '在 macOS「隐私与安全性」中为 HearthStoneHelm 开启以下两项权限。'}
+        {ready
+          ? '授权已就绪，可以进入 AI 实测台。'
+          : 'HearthPilot-Client（简称 HPC）是围绕 HearthPilot 构建的第三方非官方桌面学习客户端，仅限 AI / 机器学习 / Electron 技术学习交流（永久免费，不接受任何付费或赞赏）。仅开展离线训练与评测可直接点击「仅使用模型训练」跳过授权。'}
       </Typography.Text>
       <div className="hs-permission-list">
         {permissions.map(({ key, title, description, Icon }) => (
@@ -113,7 +115,7 @@ export function InitializationPage({ onComplete }: { onComplete: (trainingOnly: 
       <Space wrap size={12}>
         <Button onClick={() => onComplete(true)}>仅使用模型训练</Button>
         {ready ? (
-          <Button type="primary" onClick={() => onComplete(false)}>进入作战中枢</Button>
+          <Button type="primary" onClick={() => onComplete(false)}>进入 AI 实测台</Button>
         ) : (
           <Button type="primary" onClick={() => void window.hsDesktop?.relaunchApp?.()}>重新启动应用</Button>
         )}

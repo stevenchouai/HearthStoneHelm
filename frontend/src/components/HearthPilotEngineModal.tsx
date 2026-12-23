@@ -116,7 +116,7 @@ export function HearthPilotEngineModal({
     try {
       const defaultPath = hpPilotRoot.trim() || pilotInfo?.environment?.pilot_root || '';
       const picked = await window.hsDesktop.pickDirectory(
-        '选择自定义 HearthPilot / 魔改引擎目录',
+        '选择自定义 HearthPilot 实验分支目录',
         defaultPath
       );
       if (picked) {
@@ -176,7 +176,7 @@ export function HearthPilotEngineModal({
 
   const handleConfirmZipImport = async () => {
     if (!zipFile) {
-      message.warning('请先选择魔改 HearthPilot 源码或完整包的 .zip 压缩包');
+      message.warning('请先选择 HearthPilot 实验分支源码或完整包的 .zip 压缩包');
       return;
     }
     setZipBusy(true);
@@ -187,13 +187,13 @@ export function HearthPilotEngineModal({
         activate: zipActivate,
       });
       if (!res.ok) {
-        message.error(res.error || '导入魔改引擎失败');
+        message.error(res.error || '导入实验引擎失败');
         return;
       }
       if (res.build_warning) {
         message.warning(res.message || res.build_warning, 8);
       } else {
-        message.success(res.message || '魔改 HearthPilot 引擎导入成功');
+        message.success(res.message || 'HearthPilot 实验引擎导入成功');
       }
       setZipModalOpen(false);
       setZipFile(null);
@@ -201,7 +201,7 @@ export function HearthPilotEngineModal({
       await onEngineChange(res.synced_strategy);
       setEngineSelection(null);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '导入魔改引擎异常');
+      message.error(err instanceof Error ? err.message : '导入实验引擎异常');
     } finally {
       setZipBusy(false);
     }
@@ -209,7 +209,7 @@ export function HearthPilotEngineModal({
 
   const handleConfirmGitClone = async () => {
     if (!gitUrl.trim()) {
-      message.warning('请先填入魔改 HearthPilot 的 Git 仓库链接');
+      message.warning('请先填入 HearthPilot 实验分支的 Git 仓库链接');
       return;
     }
     setGitBusy(true);
@@ -222,13 +222,13 @@ export function HearthPilotEngineModal({
         activate: gitActivate,
       });
       if (!res.ok) {
-        message.error(res.error || '从 Git 拉取魔改引擎失败');
+        message.error(res.error || '从 Git 拉取实验引擎失败');
         return;
       }
       if (res.build_warning) {
         message.warning(res.message || res.build_warning, 8);
       } else {
-        message.success(res.message || '已拉取并启用魔改 HearthPilot 引擎');
+        message.success(res.message || '已拉取并启用 HearthPilot 实验引擎');
       }
       setGitModalOpen(false);
       setGitUrl('');
@@ -237,7 +237,7 @@ export function HearthPilotEngineModal({
       await onEngineChange(res.synced_strategy);
       setEngineSelection(null);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '拉取魔改引擎异常');
+      message.error(err instanceof Error ? err.message : '拉取实验引擎异常');
     } finally {
       setGitBusy(false);
     }
@@ -255,7 +255,7 @@ export function HearthPilotEngineModal({
         message.error(res.error || '切换引擎失败');
         return;
       }
-      message.success(res.message || (engineId ? '已切换至所选魔改引擎' : '已恢复内置官方 HearthPilot 引擎'));
+      message.success(res.message || (engineId ? '已切换至所选实验引擎' : '已恢复内置官方 HearthPilot 引擎'));
       await onEngineChange(res.synced_strategy);
       setEngineSelection(null);
       if (action) onClose();
@@ -290,7 +290,7 @@ export function HearthPilotEngineModal({
     try {
       const res = await api.deleteCustomPilotEngine(eng.id);
       if (!res.ok) {
-        message.error(res.error || '移除魔改引擎失败');
+        message.error(res.error || '移除实验引擎失败');
         return;
       }
       message.success(res.message || `已移除自定义引擎「${eng.name}」`);
@@ -342,7 +342,7 @@ export function HearthPilotEngineModal({
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
         <Text type="secondary" style={{ fontSize: 12.5 }}>
-          选择实战推理与训练使用的 HearthPilot 源码及 C# 模拟器（切换后自动清理模块缓存并热重置引擎）：
+          选择离线推理与训练使用的 HearthPilot 源码及 C# 模拟器（切换后清理模块缓存并热重置引擎）：
         </Text>
         <Select
           size="large"
@@ -452,7 +452,7 @@ export function HearthPilotEngineModal({
               color={pilotInfo?.environment?.is_custom_pilot_root ? 'purple' : 'blue'}
               style={{ margin: 0, fontSize: 11 }}
             >
-              {pilotInfo?.environment?.is_custom_pilot_root ? '自定义魔改引擎' : '内置官方引擎'}
+              {pilotInfo?.environment?.is_custom_pilot_root ? '自定义实验引擎' : '内置官方引擎'}
             </Tag>
           </Space>
           <Space size={6} wrap>
@@ -468,7 +468,7 @@ export function HearthPilotEngineModal({
                 setZipModalOpen(true);
               }}
             >
-              上传魔改引擎 (.zip)
+              上传实验引擎 (.zip)
             </Button>
             <Button
               size="small"
@@ -483,18 +483,18 @@ export function HearthPilotEngineModal({
                 setGitModalOpen(true);
               }}
             >
-              Git 拉取魔改
+              Git 拉取分支
             </Button>
           </Space>
         </div>
         <Space.Compact style={{ width: '100%', marginTop: 6 }}>
           <Input
-            placeholder="留空 = 使用内置官方 HearthPilot（或手选本地魔改目录）"
+            placeholder="留空 = 使用内置官方 HearthPilot（或手选本地实验分支目录）"
             value={hpPilotRoot}
             onChange={(e) => setHpPilotRoot(e.target.value)}
           />
           {window.hsDesktop?.pickDirectory && (
-            <Tooltip title="选择本地魔改引擎文件夹">
+            <Tooltip title="选择本地实验引擎文件夹">
               <Button icon={<FolderOpen size={14} />} onClick={handlePickPilotRoot}>
                 浏览
               </Button>
@@ -567,9 +567,9 @@ export function HearthPilotEngineModal({
                         {eng.branch ? ` · ${eng.branch}` : ''}
                       </Tag>
                       {eng.csharp_feature_diff && (
-                        <Tooltip title="该魔改引擎改动了 C# AutoStoneWorker.cs 特征编码，启用此完整引擎即可 100% 发挥其权重实力">
+                        <Tooltip title="该实验分支改动了 C# AutoStoneWorker.cs 特征编码，启用此完整引擎即可完整对齐其权重特征">
                           <Tag bordered={false} color="purple" style={{ margin: 0, fontSize: 11 }}>
-                            C# 特征魔改
+                            C# 特征扩展
                           </Tag>
                         </Tooltip>
                       )}
@@ -635,7 +635,7 @@ export function HearthPilotEngineModal({
                       title={`确认移除「${eng.name}」？`}
                       description={
                         eng.is_active
-                          ? '当前正在使用此引擎，移除后将自动切回内置官方 HearthPilot。'
+                          ? '当前正在使用此引擎，移除后将切回内置官方 HearthPilot。'
                           : '仅删除该独立目录，不影响内置官方引擎与已保存战绩。'
                       }
                       okText="确认移除"
@@ -669,7 +669,7 @@ export function HearthPilotEngineModal({
             value={hpCheckpoint}
             onChange={setHpCheckpoint}
             options={[
-              { value: '', label: '自动选用最新权重（推荐）' },
+              { value: '', label: '默认选用最新权重（推荐）' },
               ...(pilotInfo?.environment?.checkpoints || []).map((cp) => ({
                 value: cp,
                 label: cp,
@@ -688,12 +688,12 @@ export function HearthPilotEngineModal({
             options={
               isWin
                 ? [
-                    { value: 'auto', label: '自动 (CUDA / CPU)' },
+                    { value: 'auto', label: '智能选择 (CUDA / CPU)' },
                     { value: 'cuda', label: '强制 NVIDIA CUDA' },
                     { value: 'cpu', label: '仅 CPU' },
                   ]
                 : [
-                    { value: 'auto', label: '自动 (Apple MPS)' },
+                    { value: 'auto', label: '智能选择 (Apple MPS)' },
                     { value: 'mps', label: '强制 Metal MPS' },
                     { value: 'cpu', label: '仅 CPU' },
                   ]
@@ -784,7 +784,7 @@ export function HearthPilotEngineModal({
       />
       <Modal
         open={zipModalOpen}
-        title="上传魔改 HearthPilot 引擎压缩包 (.zip)"
+        title="上传 HearthPilot 实验引擎压缩包 (.zip)"
         onCancel={() => !zipBusy && setZipModalOpen(false)}
         onOk={() => void handleConfirmZipImport()}
         confirmLoading={zipBusy}
@@ -797,7 +797,7 @@ export function HearthPilotEngineModal({
             type="info"
             showIcon
             style={{ borderRadius: 10, fontSize: 12.5 }}
-            message="魔改引擎将解压到独立目录 data/custom_pilots/，不会覆盖内置官方 HearthPilot，随时可一键切回。"
+            message="实验引擎将解压到独立目录 data/custom_pilots/，不会覆盖内置官方 HearthPilot，随时可一键切回。"
           />
           <input
             ref={zipInputRef}
@@ -830,7 +830,7 @@ export function HearthPilotEngineModal({
           >
             <UploadSimple size={26} style={{ color: 'var(--hs-accent)', marginBottom: 6 }} />
             <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-              {zipFile ? zipFile.name : '点击选择本地魔改 HearthPilot .zip 压缩包'}
+              {zipFile ? zipFile.name : '点击选择本地 HearthPilot 实验分支 .zip 压缩包'}
             </div>
             <div style={{ fontSize: 12, color: 'var(--hs-text-secondary)', marginTop: 4 }}>
               需包含 exp/autostone_advisor_bridge.py（支持带顶层文件夹，如 HSTF 主厨德 训练版.zip）
@@ -850,10 +850,10 @@ export function HearthPilotEngineModal({
           </div>
           <Space direction="vertical" size={6}>
             <Checkbox checked={zipAutoBuild} onChange={(e) => setZipAutoBuild(e.target.checked)}>
-              缺少 Experiment.dll 时自动使用 .NET 10 编译（并离线补齐 SabberStone XML）
+              缺少 Experiment.dll 时按需使用 .NET 10 编译（并离线补齐 SabberStone XML）
             </Checkbox>
             <Checkbox checked={zipActivate} onChange={(e) => setZipActivate(e.target.checked)}>
-              导入完成后立即切换启用该魔改引擎
+              导入完成后立即切换启用该实验引擎
             </Checkbox>
           </Space>
         </div>
@@ -862,7 +862,7 @@ export function HearthPilotEngineModal({
       {/* Modal 2: Clone Custom HearthPilot Engine from Git URL */}
       <Modal
         open={gitModalOpen}
-        title="从 Git 仓库拉取魔改 HearthPilot 引擎"
+        title="从 Git 仓库拉取 HearthPilot 实验分支"
         onCancel={() => !gitBusy && setGitModalOpen(false)}
         onOk={() => void handleConfirmGitClone()}
         confirmLoading={gitBusy}
@@ -875,7 +875,7 @@ export function HearthPilotEngineModal({
             type="info"
             showIcon
             style={{ borderRadius: 10, fontSize: 12.5 }}
-            message="支持直接粘贴 GitHub / Gitee 仓库或分支页面链接（例如含 /tree/native-sampling），将克隆至独立目录并自动补齐 XML 与编译 Experiment.dll，不影响内置官方版。"
+            message="支持直接粘贴 GitHub / Gitee 仓库或分支页面链接（例如含 /tree/native-sampling），将克隆至独立目录并补齐 XML 与编译 Experiment.dll，不影响内置官方版。"
           />
           <div>
             <Text type="secondary" style={{ fontSize: 12 }}>
@@ -891,7 +891,7 @@ export function HearthPilotEngineModal({
           <Row gutter={12}>
             <Col span={12}>
               <Text type="secondary" style={{ fontSize: 12 }}>
-                指定分支（可选，/tree/ 链接会自动识别）
+                指定分支（可选，/tree/ 链接将智能识别）
               </Text>
               <Input
                 style={{ marginTop: 4 }}
@@ -915,10 +915,10 @@ export function HearthPilotEngineModal({
           </Row>
           <Space direction="vertical" size={6}>
             <Checkbox checked={gitAutoBuild} onChange={(e) => setGitAutoBuild(e.target.checked)}>
-              拉取后自动补齐 XML 并编译 Experiment.dll（首次编译约需 10–30 秒）
+              拉取后补齐 XML 并编译 Experiment.dll（首次编译约需 10–30 秒）
             </Checkbox>
             <Checkbox checked={gitActivate} onChange={(e) => setGitActivate(e.target.checked)}>
-              拉取完成后立即切换启用该魔改引擎
+              拉取完成后立即切换启用该实验引擎
             </Checkbox>
           </Space>
         </div>

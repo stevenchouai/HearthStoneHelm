@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: 📖 使用文档与自定义模型指南 / Documentation
-    url: https://github.com/xingbofeng/HearthStoneHelm/blob/main/README.md
-    about: 提交问题前请先查阅 README 与自定义模型/魔改引擎说明
+    url: https://github.com/xingbofeng/HearthPilot-Client/blob/main/README.md
+    about: 提交问题前请先查阅 README 与自定义模型/实验分支说明（原仓库 HearthStoneHelm 自动重定向至此处）
   - name: ⬇️ 下载最新版本 / Latest Releases
-    url: https://github.com/xingbofeng/HearthStoneHelm/releases
+    url: https://github.com/xingbofeng/HearthPilot-Client/releases
     about: 请确认已升级至最新版本后再反馈问题

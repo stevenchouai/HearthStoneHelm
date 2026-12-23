@@ -44,7 +44,7 @@ def _delegate_to_resident(res_state: str) -> bool:
     while True:
         with state.CTRL.lock:
             if state.CTRL.automation_thread is not None:
-                state.log("SYS", "定时启动：常驻已把自动化拉起来，继续监控结束时间。")
+                state.log("SYS", "定时评测：守护已拉起 AI 实测，继续监控结束时间。")
                 return True
         current, _ = resident.window_state()
         if current in ("paused", "paused_exhausted", "error", "cancelled", "disabled"):
@@ -53,7 +53,7 @@ def _delegate_to_resident(res_state: str) -> bool:
             resident.set_arm_pending(False)
             resident.request_pause("定时启动超时")
             return _skip(
-                f"定时启动：等待常驻拉起自动化超时（{RESIDENT_SCHEDULE_START_TIMEOUT_SECONDS:.0f}s），本次不启动。",
+                f"定时评测：等待守护拉起 AI 实测超时（{RESIDENT_SCHEDULE_START_TIMEOUT_SECONDS:.0f}s），本次不启动。",
                 "ERROR",
             )
         time.sleep(max(0.0, float(RESIDENT_SCHEDULE_START_POLL_SECONDS)))
@@ -87,12 +87,12 @@ def _legacy_start() -> bool:
 
 
 def _start_at_window() -> bool:
-    state.log("SYS", "到达计划开始时间，自动启动对战。")
+    state.log("SYS", "到达计划开始时间，启动 AI 实测。")
     with state.CTRL.lock:
         running = state.CTRL.automation_thread is not None
         starting = bool(state.CTRL.starting)
     if running or starting:
-        state.log("SYS", "定时启动：自动化已在运行/正在启动，跳过本次启动。")
+        state.log("SYS", "定时评测：AI 实测已在运行/正在启动，跳过本次启动。")
         return True
     res_cfg = resident.resident_settings()
     if not bool(res_cfg.get("enabled")):
@@ -135,7 +135,7 @@ def _schedule_worker(start_dt: datetime, end_dt: Optional[datetime]) -> None:
             return
         if status == "timeout":
             _clear_plan()
-            state.log("WARN", "到达计划结束时间但无自动化线程可停，已取消本次定时计划。")
+            state.log("WARN", "到达计划结束时间但无运行中的 AI 实测线程可停，已取消本次定时计划。")
             return
         try:
             state.CTRL.fsm.request_stop_after_game()
@@ -164,7 +164,7 @@ def api_schedule(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         if (state.CTRL.starting or state.CTRL.automation_thread is not None) and cfg_mod.uses_box_ai(
             req_strat
         ) != cfg_mod.uses_box_ai():
-            return {"ok": False, "error": "请停止挂机后再切换定时任务的推荐来源。"}
+            return {"ok": False, "error": "请停止 AI 实测后再切换定时评测的策略来源。"}
         try:
             cfg_mod.save_strategy_setting(req_strat)
         except KeyError:
@@ -189,7 +189,7 @@ def api_schedule(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         return {"ok": False, "error": "结束时间必须晚于开始时间。"}
     with state.CTRL.lock:
         if arena.is_arena_busy() or state.CTRL.automation_thread is not None:
-            return {"ok": False, "error": "自动化运行中，请先停止后再设置定时任务。"}
+            return {"ok": False, "error": "AI 实测运行中，请先停止后再设置定时评测计划。"}
         if state.CTRL.advisor is not None:
             return {"ok": False, "error": state.CLOSE_ADVISOR_ERROR}
         state.CTRL.schedule = {"start": start_dt, "end": end_dt}
@@ -209,7 +209,7 @@ def api_schedule(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
 def api_cancel_schedule() -> dict[str, Any]:
     with state.CTRL.lock:
         if state.CTRL.automation_thread is not None:
-            return {"ok": False, "error": "自动化运行中；如需停止请使用停止按钮。"}
+            return {"ok": False, "error": "AI 实测运行中；如需停止请使用停止按钮。"}
         state.CTRL.schedule = {"start": None, "end": None}
         state.CTRL.phase = "idle"
         state.CTRL.scheduler_thread = None

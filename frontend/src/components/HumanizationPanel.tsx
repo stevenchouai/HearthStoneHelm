@@ -36,7 +36,7 @@ const PRESET_PROFILES: Record<
   Partial<HumanLikeConfig> & { desc: string }
 > = {
   fast: {
-    desc: '轻快敏捷：短间隔贝塞尔曲线与微思考停顿，兼顾效率与拟人轨迹',
+    desc: '轻快敏捷：短间隔贝塞尔曲线与微停顿，兼顾响应效率与平滑轨迹',
     post_delay_min: 0.25,
     post_delay_max: 0.65,
     hover_min: 0.3,
@@ -46,7 +46,7 @@ const PRESET_PROFILES: Record<
     drag_ratio: 1.0,
   },
   balanced: {
-    desc: '均衡自然（推荐）：模拟真实玩家思考、扫视手牌与目标端详节奏（默认关闭出牌假动作）',
+    desc: '均衡节拍（推荐）：平滑轨迹移动、停顿缓冲与标准交互间隔（默认关闭冗余测试）',
     post_delay_min: 0.45,
     post_delay_max: 1.25,
     hover_min: 0.5,
@@ -56,7 +56,7 @@ const PRESET_PROFILES: Record<
     drag_ratio: 1.0,
   },
   casual: {
-    desc: '悠闲长考：更充裕的回合前浏览手牌与出牌停顿，适合长时间后台慢挂',
+    desc: '宽松慢节拍：更充裕的回合前浏览手牌与动作间隔缓冲，便于实时观察每步推理过程',
     post_delay_min: 0.9,
     post_delay_max: 2.2,
     hover_min: 0.9,
@@ -124,9 +124,9 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
     try {
       const res = await api.saveHumanLike(human);
       if (!res.ok) {
-        message.error(res.error || '保存真人化配置失败');
+        message.error(res.error || '保存交互节奏配置失败');
       } else {
-        message.success(res.message || '真人化拟人配置已保存并热生效');
+        message.success(res.message || '交互节奏与平滑轨迹配置已保存并热生效');
         await onRefreshStatus();
       }
     } catch (err) {
@@ -177,19 +177,19 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
                   <HandPointing size={14} weight="bold" />
                   <span>
                     {detectHostPlatform() === 'win32'
-                      ? '真人化行为引擎（Win32 贝塞尔平滑轨迹）'
-                      : '真人化行为引擎（macOS Quartz 贝塞尔平滑轨迹）'}
+                      ? '平滑轨迹与节奏参数（Win32 贝塞尔曲线，源自上游适配层）'
+                      : '平滑轨迹与节奏参数（macOS Quartz 贝塞尔曲线，源自上游适配层）'}
                   </span>
                 </div>
                 <Title level={5} style={{ margin: '4px 0 0' }}>
-                  模拟真实玩家鼠标加速减速、思考扫牌与随从端详
+                  控制指针加减速曲线、悬停预览与动作间隔节拍
                 </Title>
               </div>
               <Switch
                 checked={human.enabled}
                 onChange={(v) => setHuman((p) => ({ ...p, enabled: v }))}
-                checkedChildren="真人化已开"
-                unCheckedChildren="极速直驱"
+                checkedChildren="平滑节拍"
+                unCheckedChildren="快速直驱"
               />
             </div>
 
@@ -200,9 +200,9 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
                   value={human.preset}
                   onChange={(v) => applyPreset(v as HumanLikeConfig['preset'])}
                   options={[
-                    { label: '轻快 (Fast)', value: 'fast' },
+                    { label: '轻快节拍 (Fast)', value: 'fast' },
                     { label: '均衡推荐 (Balanced)', value: 'balanced' },
-                    { label: '悠闲长考 (Casual)', value: 'casual' },
+                    { label: '宽松慢拍 (Casual)', value: 'casual' },
                   ]}
                 />
               </div>
@@ -227,9 +227,9 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
               <Col xs={24} sm={12}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <Text strong>思考时扫视手牌</Text>
+                    <Text strong>回合初手牌区扫描节拍</Text>
                     <div style={{ fontSize: 12, color: 'var(--hs-text-muted)' }}>
-                      回合初模拟滑过手牌阅读效果
+                      回合初沿手牌区域平滑移动指针（源自上游适配层）
                     </div>
                   </div>
                   <Switch
@@ -245,9 +245,9 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
               <Col xs={24} sm={12}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <Text strong>端详敌方关键随从</Text>
+                    <Text strong>场面临时悬停缓冲</Text>
                     <div style={{ fontSize: 12, color: 'var(--hs-text-muted)' }}>
-                      偶发悬停查看对手新上场随从
+                      偶发在对手新上场随从位置短暂停留
                     </div>
                   </div>
                   <Switch
@@ -261,9 +261,9 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
               <Col xs={24} sm={12}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <Text strong>棋盘装饰物偶发互动</Text>
+                    <Text strong>空闲时段边缘微交互</Text>
                     <div style={{ fontSize: 12, color: 'var(--hs-text-muted)' }}>
-                      对手回合空闲时偶发轻点棋盘角
+                      等待回合期间偶发点击棋盘边缘区域（上游保留选项）
                     </div>
                   </div>
                   <Switch
@@ -277,9 +277,9 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
               <Col xs={24} sm={12}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <Text strong>开局自动发送「你好」表情</Text>
+                    <Text strong>首回合问候触发</Text>
                     <div style={{ fontSize: 12, color: 'var(--hs-text-muted)' }}>
-                      每局我方首回合向对手发送问候表情
+                      每局我方首回合触发一次问候交互（上游保留选项）
                     </div>
                   </div>
                   <Switch
@@ -293,9 +293,9 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
               <Col xs={24} sm={12}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <Text strong>斩杀时发送「打得不错」表情</Text>
+                    <Text strong>终局致意触发</Text>
                     <div style={{ fontSize: 12, color: 'var(--hs-text-muted)' }}>
-                      默认关闭；开启后检测到斩杀或击杀对手时发一次「打得不错」
+                      默认关闭；开启后检测到终局判定时触发一次致意交互
                     </div>
                   </div>
                   <Switch
@@ -309,9 +309,9 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
               <Col xs={24} sm={12}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <Text strong>出牌假动作 / 犹豫试探</Text>
+                    <Text strong>冗余拖拽测试（上游保留开关）</Text>
                     <div style={{ fontSize: 12, color: 'var(--hs-text-muted)' }}>
-                      默认关闭；开启后法术偶发拖出收回或假目标试探
+                      默认关闭；保留自前人开源适配层的实验性指针测试选项
                     </div>
                   </div>
                   <Switch
@@ -325,9 +325,9 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
               <Col xs={24} sm={12}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <Text strong>动作后自然驻留（不回角落）</Text>
+                    <Text strong>动作后空白区驻留</Text>
                     <div style={{ fontSize: 12, color: 'var(--hs-text-muted)' }}>
-                      开启后鼠标停留在安全空白区而非死角
+                      开启后指针停留在安全空白区而非画面角落
                     </div>
                   </div>
                   <Switch
@@ -371,7 +371,7 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
 
               <Col xs={24} sm={12}>
                 <Text style={{ fontSize: 13 }} strong>
-                  手牌悬停阅读时长（秒）
+                  手牌区悬停缓冲（秒）
                 </Text>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
                   <InputNumber
@@ -423,7 +423,7 @@ export const HumanizationPanel: React.FC<HumanizationPanelProps> = ({
                 icon={<FloppyDisk size={16} />}
                 onClick={handleSaveHuman}
               >
-                保存真人化设置
+                保存节奏设置
               </Button>
             </div>
           </div>

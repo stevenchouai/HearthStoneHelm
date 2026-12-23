@@ -78,7 +78,11 @@ function InnerShell({
     detectHostPlatform() === 'darwin' && window.location.hash.includes('permissions=1')
   );
   const followingMatch = Boolean(
-    status?.running || status?.advising || status?.arena?.running || status?.phase === 'waiting'
+    status?.running ||
+      status?.advising ||
+      status?.arena?.running ||
+      status?.arena?.starting ||
+      status?.phase === 'waiting'
   );
   const { lines: logs, clear: clearLogs } = useLogTail(
     api.getLogs, followingMatch || (activeTab === 'cockpit' && !showInitPage), followingMatch ? 500 : 1000, 700,
@@ -103,15 +107,18 @@ function InnerShell({
       ? 'is-electron-win'
       : 'is-electron-mac';
 
+  const statusFailCountRef = useRef(0);
   const fetchStatus = useCallback(async () => {
     const request = ++statusRequest.current;
     try {
       const snap = await api.getStatus();
       if (request !== statusRequest.current) return;
       if (typeof snap?.server_time !== 'string' || typeof snap.running !== 'boolean') {
-        setConnected(false);
+        statusFailCountRef.current += 1;
+        if (statusFailCountRef.current >= 3) setConnected(false);
         return;
       }
+      statusFailCountRef.current = 0;
       setStatus(snap);
       setConnected(true);
       if (!serverThemeSyncedRef.current) {
@@ -119,7 +126,10 @@ function InnerShell({
         onSyncServerTheme(snap.theme_mode);
       }
     } catch {
-      if (request === statusRequest.current) setConnected(false);
+      if (request === statusRequest.current) {
+        statusFailCountRef.current += 1;
+        if (statusFailCountRef.current >= 3) setConnected(false);
+      }
     }
   }, [onSyncServerTheme]);
 
@@ -158,7 +168,7 @@ function InnerShell({
         },
       });
       if (res.ok) {
-        message.warning(res.message || '已触发全局急停，所有挂机与队列任务已中止');
+        message.warning(res.message || '已触发全局急停，所有 AI 实测与计划任务已中止');
         await fetchStatus();
       } else {
         message.error(res.error || '急停请求失败');
@@ -252,7 +262,7 @@ function InnerShell({
         <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
           <img
             src="./logo.png"
-            alt="炉石星舵 HearthStoneHelm"
+            alt="HearthPilot-Client"
             style={{
               width: 34,
               height: 34,
@@ -266,17 +276,7 @@ function InnerShell({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.01em' }}>
-                炉石星舵
-              </span>
-              <span
-                style={{
-                  fontWeight: 600,
-                  fontSize: 12,
-                  letterSpacing: '0.02em',
-                  opacity: resolvedDark ? 0.58 : 0.52,
-                }}
-              >
-                HearthStoneHelm
+                HearthPilot-Client
               </span>
               <Tag
                 bordered={false}
@@ -328,7 +328,7 @@ function InnerShell({
                             ? '竞技场 · 选牌助手'
                             : `竞技场 · ${status.arena?.stage_label || '运行中'}`
                           : isRunning
-                            ? `运行中 · ${status.state_label || '对战'}`
+                            ? `实测中 · ${status.state_label || '对局'}`
                             : status.phase === 'waiting'
                               ? '定时待命'
                               : '就绪待机'}
@@ -382,7 +382,7 @@ function InnerShell({
             />
           </ConfigProvider>
 
-          <Tooltip title={`立即中止一切鼠标动作、挂机线程与定时任务（快捷键 ${stopShortcutLabel}）`}>
+          <Tooltip title={`立即中止一切实测交互、后台线程与定时计划（快捷键 ${stopShortcutLabel}）`}>
             <Button
               danger
               size="small"
@@ -394,7 +394,7 @@ function InnerShell({
             </Button>
           </Tooltip>
 
-          <Tooltip title="觉得好用？前往 GitHub 给炉石星舵点颗 Star 支持一下！">
+          <Tooltip title="纯技术学习开源项目（永久免费，不接受任何付费或赞赏），欢迎前往 GitHub 交流或点亮 Star">
             <Button
               size="small"
               icon={<GithubLogo size={14} weight="fill" />}
@@ -419,7 +419,7 @@ function InnerShell({
                 onClick={() => setActiveTab('cockpit')}
               >
                 <Compass size={17} weight={activeTab === 'cockpit' ? 'fill' : 'regular'} />
-                <span className="hs-sidebar-item-label">作战中枢</span>
+                <span className="hs-sidebar-item-label">AI 实测台</span>
               </button>
               <button
                 type="button"
@@ -441,7 +441,7 @@ function InnerShell({
                 onClick={() => setActiveTab('surrender')}
               >
                 <ShieldWarning size={17} weight={activeTab === 'surrender' ? 'fill' : 'regular'} />
-                <span className="hs-sidebar-item-label">投降与风控</span>
+                <span className="hs-sidebar-item-label">评测规则与守护</span>
               </button>
               <button
                 type="button"
@@ -449,7 +449,7 @@ function InnerShell({
                 onClick={() => setActiveTab('human')}
               >
                 <HandPointing size={17} weight={activeTab === 'human' ? 'fill' : 'regular'} />
-                <span className="hs-sidebar-item-label">真人化与延时</span>
+                <span className="hs-sidebar-item-label">交互节拍与延时</span>
               </button>
               <button
                 type="button"
@@ -457,7 +457,7 @@ function InnerShell({
                 onClick={() => setActiveTab('system')}
               >
                 <CalendarCheck size={17} weight={activeTab === 'system' ? 'fill' : 'regular'} />
-                <span className="hs-sidebar-item-label">定时与系统</span>
+                <span className="hs-sidebar-item-label">计划与系统</span>
               </button>
             </div>
 

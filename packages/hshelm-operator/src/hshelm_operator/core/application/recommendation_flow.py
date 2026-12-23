@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 
 from hshelm_operator.core.application.hand_animation import HandAnimationDelay
-from hshelm_operator.core.domain import ActionKind
+from hshelm_operator.core.domain import ActionKind, ProposedAction, SlotRef
 from hshelm_operator.core.application.consumed_actions import (
     ConsumedActionStore,
     choice_option_identity,
@@ -48,6 +48,46 @@ _RETRY_REFRESH_CODES = frozenset({
 _FALLBACK_STALL_CODES = frozenset({
     "waiting_recommendation_update",
 })
+
+# 「选择一项替换 / 拼装」来源牌集合（与 HearthPilotPlanner 同步），用于盒子推荐失效时
+# 自动区分 2x2 拼装面板与常规 1~4 选一发现面板。
+_ASSEMBLE_SOURCE_CARD_IDS = frozenset({
+    "BE_004", "BE_044", "BE_045", "BE_087", "BE_114",
+    "BE_229", "BE_257", "BE_262", "BE_553", "BE_571",
+    "BE_702", "BE_740", "BE_851",
+})
+
+_CHOICE_FALLBACK_BLOCK_MARKERS = (
+    "stopped",
+    "hearthstone_not_foreground",
+    "required_process_missing",
+)
+
+
+def _is_assemble_choice_state(state) -> bool:
+    """判定当前 Power.log 的通用选择面板是否为 2x2「选择一项替换 / 拼装」界面。"""
+    choice_count = getattr(state, "discover_choice_count", None)
+    if choice_count not in (1, 2, 3, 4):
+        return False
+    source_cid = str(getattr(state, "general_choice_source_card_id", None) or "").strip()
+    if source_cid in _ASSEMBLE_SOURCE_CARD_IDS:
+        return True
+    if source_cid:
+        try:
+            from hshelm_operator.core.adapters.legacy.card_queries import card_text
+
+            txt = card_text(source_cid) or ""
+            if "<b>拼装" in txt or "拼装</b>" in txt:
+                return True
+        except Exception:
+            pass
+    if choice_count == 4:
+        choices = getattr(state, "general_choice_cards", None) or {}
+        c0, c1, c2, c3 = (str(choices.get(i) or "").strip() for i in range(4))
+        # 实机 Power.log 通用特征（如 BE_087 至暗深处）：左侧两段共享同一 cardId、右侧两段共享同一 cardId。
+        if c0 and c1 and c2 and c3 and c0 == c1 and c2 == c3:
+            return True
+    return False
 
 
 def _accepts_action_kind(hook) -> bool:
@@ -131,7 +171,11 @@ class RecommendationFlow:
                  fallback_fail_streak=6,
                  fallback_stall_seconds=8.0,
                  fallback_strategy_name="",
-                 waiting_update_timeout=8.0):
+                 waiting_update_timeout=8.0,
+                 box_choice_fallback_enabled=True,
+                 box_choice_fallback_fail_streak=2,
+                 box_choice_fallback_seconds=5.0,
+                 box_choice_unsupported_seconds=1.5):
         self.capture = capture
         self.reader = reader
         self.parser = parser
@@ -265,6 +309,19 @@ class RecommendationFlow:
         self._joint_stats = {"diff": 0, "local": 0, "box": 0, "same": 0}
         self._joint_seen = set()
         self._box_note_warned = False
+        # 盒子模式下「发现 / 拼装 / 时间线选择面板」兜底防烧绳状态：
+        # 当盒子显示「推荐打法暂未适配当前版本」或连续读不到推荐时，自动选一个合法选项脱困。
+        self.box_choice_fallback_enabled = bool(box_choice_fallback_enabled)
+        self.box_choice_fallback_fail_streak = max(
+            1, int(box_choice_fallback_fail_streak or 1))
+        self.box_choice_fallback_seconds = max(
+            0.0, float(box_choice_fallback_seconds or 0.0))
+        self.box_choice_unsupported_seconds = max(
+            0.0, float(box_choice_unsupported_seconds or 0.0))
+        self._choice_fallback_key = None
+        self._choice_fallback_since = 0.0
+        self._choice_fallback_failures = 0
+        self._choice_fallback_tries = 0
 
     def _note_readable_recommendation(self):
         """A readable recommendation starts a new raw-evidence episode."""
@@ -377,15 +434,17 @@ class RecommendationFlow:
         self._local_retry_not_before = 0.0
         self._clear_pending()
         self._clear_waiting()
+        self._reset_choice_fallback()
         # 回溯重建快照时会重新为手牌写入 ZONE=HAND，重置手牌计数基线避免误触发「抽到 N 张牌」延时。
         self._seen_entry_count = getattr(state, "hand_entry_count", None)
         self._post_reset_choice_settle_pending = True
         self._announce("[SYS] 检测到时间线回溯（RESET_GAME），已重置本回合执行去重状态。")
 
     def run_player_turn_step(self, allowed_action_kinds=None):
-        """走一次决策源；盒子路径失败时按阈值切本地兜底（R18K）。"""
+        """走一次决策源；盒子路径失败时按阈值切本地兜底（R18K）或选择面板脱困兜底。"""
         result = self._run_decision_source(allowed_action_kinds)
-        return self._maybe_box_fallback(result, allowed_action_kinds)
+        result = self._maybe_box_fallback(result, allowed_action_kinds)
+        return self._maybe_box_choice_fallback(result, allowed_action_kinds)
 
     def _run_decision_source(self, allowed_action_kinds=None):
         try:
@@ -789,6 +848,184 @@ class RecommendationFlow:
                 self._announce(
                     "[兜底] 本地兜底连续失败，本回合不再接管，继续等盒子。")
         return fallback
+
+    def _reset_choice_fallback(self) -> None:
+        self._choice_fallback_key = None
+        self._choice_fallback_since = 0.0
+        self._choice_fallback_failures = 0
+        self._choice_fallback_tries = 0
+
+    def _maybe_box_choice_fallback(self, result, allowed_action_kinds=None):
+        """盒子模式下当发现 / 拼装 / 时间线选择面板弹出但盒子推荐失败（如暂未适配当前版本）时，
+        自动选择一个合法选项（拼装会自动点绿框 + 黄色「拼装」按钮），避免整回合卡死烧绳。"""
+        if not (self.box_ai and self.box_choice_fallback_enabled):
+            return result
+        if self.stopped() or self.pending_action is not None:
+            return result
+        state = self._latest_state
+        if state is None or not getattr(state, "is_my_turn", False):
+            self._reset_choice_fallback()
+            return result
+        choice_count = getattr(state, "discover_choice_count", None)
+        if choice_count not in (1, 2, 3, 4):
+            self._reset_choice_fallback()
+            return result
+        if result.status is FlowStepStatus.EXECUTED:
+            self._reset_choice_fallback()
+            return result
+
+        diag = str(getattr(result, "diagnostics", "") or "")
+        if any(marker in diag for marker in _CHOICE_FALLBACK_BLOCK_MARKERS):
+            return result
+
+        is_unsupported = "box_recommendation_unsupported" in diag
+        is_failed = (
+            result.status is FlowStepStatus.RETRY
+            or (
+                result.status is FlowStepStatus.OBSERVE
+                and diag in ("waiting_recommendation_update", "turn_not_ready", "stale_mulligan_recommendation")
+            )
+        )
+        if not is_failed:
+            return result
+
+        turn = getattr(state, "game_num_turns_in_play", None)
+        entity_sig = tuple(
+            sorted((getattr(state, "general_choice_entity_ids", None) or {}).items())
+        )
+        choice_key = (
+            turn,
+            int(getattr(state, "general_choice_seq", 0) or 0),
+            choice_count,
+            entity_sig,
+        )
+        now = self.clock()
+        if self._choice_fallback_key != choice_key:
+            self._choice_fallback_key = choice_key
+            self._choice_fallback_since = now
+            self._choice_fallback_failures = 0
+            self._choice_fallback_tries = 0
+
+        if self._choice_fallback_tries >= 8:
+            return result
+
+        self._choice_fallback_failures += 1
+        elapsed = max(0.0, now - self._choice_fallback_since)
+        if is_unsupported:
+            ready = (
+                self._choice_fallback_failures >= 2
+                or elapsed >= self.box_choice_unsupported_seconds
+            )
+            reason_zh = "盒子提示推荐暂未适配当前版本"
+        else:
+            ready = (
+                self._choice_fallback_failures >= self.box_choice_fallback_fail_streak
+                and elapsed >= self.box_choice_fallback_seconds
+            )
+            reason_zh = f"连续 {self._choice_fallback_failures} 次未读到盒子选择推荐"
+        if not ready:
+            return result
+
+        try:
+            fresh_state, fresh_revision = self.state_supplier()
+        except Exception:
+            return result
+        self._remember_state(fresh_state, fresh_revision)
+        if self.stopped() or not getattr(fresh_state, "is_my_turn", False):
+            self._reset_choice_fallback()
+            return result
+        fresh_count = getattr(fresh_state, "discover_choice_count", None)
+        if fresh_count not in (1, 2, 3, 4):
+            self._reset_choice_fallback()
+            return result
+
+        attempt_idx = self._choice_fallback_tries
+        choices = dict(getattr(fresh_state, "general_choice_cards", None) or {})
+        fresh_turn = int(getattr(fresh_state, "game_num_turns_in_play", 0) or 0)
+
+        if (
+            fresh_count == 2
+            and set(choices) == {0, 1}
+            and set(choices.values()) == {"TIME_000ta", "TIME_000tb"}
+        ):
+            keep_slot = next(i for i, cid in choices.items() if cid == "TIME_000ta") + 1
+            proposed = ProposedAction(
+                action_id=f"box-choice-fallback-{fresh_revision}-{attempt_idx}",
+                frame_id=f"box-choice-fallback-{fresh_revision}",
+                created_at=time.time(),
+                turn_number=fresh_turn,
+                log_revision=fresh_revision,
+                raw_instruction="维持",
+                normalized_instruction=f"选择我方{keep_slot}号位卡牌",
+                action=ActionKind.CHOOSE_DISCOVER,
+                source=SlotRef("discover_slot", owner="friendly", index=keep_slot),
+                semantic_confidence=1.0,
+            )
+            action_desc = "维持当前时间线"
+        elif _is_assemble_choice_state(fresh_state):
+            slot_1based = (attempt_idx % 4) + 1
+            proposed = ProposedAction(
+                action_id=f"box-choice-fallback-{fresh_revision}-{attempt_idx}",
+                frame_id=f"box-choice-fallback-{fresh_revision}",
+                created_at=time.time(),
+                turn_number=fresh_turn,
+                log_revision=fresh_revision,
+                raw_instruction=f"拼装选择{slot_1based}号位",
+                normalized_instruction=f"拼装选择{slot_1based}号位",
+                action=ActionKind.ASSEMBLE_CHOICE,
+                source=SlotRef("assemble_slot", owner="friendly", index=slot_1based),
+                semantic_confidence=1.0,
+            )
+            action_desc = f"选择拼装第 {slot_1based} 号位并确认"
+        else:
+            slot_1based = (attempt_idx % fresh_count) + 1
+            proposed = ProposedAction(
+                action_id=f"box-choice-fallback-{fresh_revision}-{attempt_idx}",
+                frame_id=f"box-choice-fallback-{fresh_revision}",
+                created_at=time.time(),
+                turn_number=fresh_turn,
+                log_revision=fresh_revision,
+                raw_instruction=f"选择我方{slot_1based}号位卡牌",
+                normalized_instruction=f"选择我方{slot_1based}号位卡牌",
+                action=ActionKind.CHOOSE_DISCOVER,
+                source=SlotRef("discover_slot", owner="friendly", index=slot_1based),
+                semantic_confidence=1.0,
+            )
+            action_desc = f"选择第 {slot_1based}/{fresh_count} 号位选项"
+
+        if allowed_action_kinds is not None and proposed.action not in allowed_action_kinds:
+            return result
+
+        try:
+            adapted = self.adapter(proposed, fresh_state)
+        except Exception as exc:
+            self._choice_fallback_tries += 1
+            self._choice_fallback_failures = 0
+            self._choice_fallback_since = self.clock()
+            self._announce(f"[兜底] 自动选择适配失败（{type(exc).__name__}: {exc}），稍后重试。")
+            return result
+
+        self._choice_fallback_tries += 1
+        self._choice_fallback_failures = 0
+        self._choice_fallback_since = self.clock()
+        self._announce(f"[兜底] {reason_zh}，自动{action_desc}以继续对局。")
+        print(f"[执行] {self._execution_text(adapted, proposed)}")
+        exec_res = self.controller.execute(adapted.manual_action, fresh_state)
+        if getattr(exec_res, "cancelled", False):
+            return FlowStepResult(FlowStepStatus.OBSERVE, "stopped")
+        if not exec_res.executed and not exec_res.recovery_needed:
+            return self._retry("choice_fallback_execution_failed")
+        self._print_execution_result(exec_res)
+        self._acted_this_turn = True
+        self._box_fail_streak = 0
+        self._box_progress_at = self.clock()
+        finished = self._finish_execution(
+            proposed, adapted, None, fresh_state, fresh_revision,
+            0, check_recommendation=False,
+        )
+        if finished.status is FlowStepStatus.EXECUTED:
+            self._reset_choice_fallback()
+        return finished
 
     # ------------------------------------------------------------ 本地策略路径
     def _wait_local_retry_backoff(self) -> bool:

@@ -11,6 +11,14 @@ from .hsreplay_feed import (
     default_arena_stats_feed,
     parse_hsreplay_arena_payload,
 )
+from .hsbox_draft import (
+    HsBoxActiveOffer,
+    HsBoxAiDraftRec,
+    HsBoxArenaDomClient,
+    HsBoxArenaDraftStrategy,
+    HsBoxCardRec,
+    HsBoxHeroStat,
+)
 from .scorer import PublicArenaDraftStrategy
 
 __all__ = [
@@ -20,6 +28,12 @@ __all__ = [
     "ArenaStatsSnapshot",
     "CardArenaStat",
     "ClassArenaTier",
+    "HsBoxActiveOffer",
+    "HsBoxAiDraftRec",
+    "HsBoxArenaDomClient",
+    "HsBoxArenaDraftStrategy",
+    "HsBoxCardRec",
+    "HsBoxHeroStat",
     "HsReplayArenaStatsFeed",
     "PublicArenaDraftStrategy",
     "default_arena_stats_feed",

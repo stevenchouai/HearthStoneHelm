@@ -141,12 +141,12 @@ export const EnvironmentSetupCard: React.FC<EnvironmentSetupCardProps> = ({
       if (usingElectronIpc && window.hsDesktop?.installEnv) {
         setIpcInstalling(true);
         setIpcError(null);
-        setIpcLogs([`>>> 已选择镜像源 (${mirror})，开始自动下载配置操作层与 HearthPilot 环境…`]);
+        setIpcLogs([`>>> 已选择镜像源 (${mirror})，开始下载配置 Python 运行时与 HearthPilot 环境…`]);
         try {
           const res = await window.hsDesktop.installEnv(mirror);
           await fetchEnv();
           if (res.ready) {
-            message.success('运行环境全部配置完成，正在启动后台服务进入作战中枢…');
+            message.success('运行环境全部配置完成，正在启动后台服务进入 AI 实测台…');
             onReadyChanged?.();
             if (window.hsDesktop.enterCockpit) {
               setTimeout(() => {
@@ -274,7 +274,7 @@ export const EnvironmentSetupCard: React.FC<EnvironmentSetupCardProps> = ({
             loading={startingInstall || isInstalling}
             onClick={() => void handleInstall(false)}
           >
-            {envStatus.ready ? '一键同步依赖 (Python + HearthPilot)' : '一键自动下载并配置全部环境'}
+            {envStatus.ready ? '一键同步依赖 (Python + HearthPilot)' : '一键下载并配置全部环境'}
           </Button>
           {!hideWhenReady && !usingElectronIpc && (
             <Button
@@ -306,7 +306,7 @@ export const EnvironmentSetupCard: React.FC<EnvironmentSetupCardProps> = ({
                 }
               }}
             >
-              进入作战中枢
+              进入 AI 实测台
             </Button>
           )}
         </Space>
@@ -320,10 +320,10 @@ export const EnvironmentSetupCard: React.FC<EnvironmentSetupCardProps> = ({
           message={
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>
-                检测到首次运行存在未安装组件，将在 <strong>{countdownSec} 秒</strong> 后自动使用所选镜像源开始下载（切换镜像源或点右侧可暂停倒计时）
+                检测到首次运行存在未安装组件，将在 <strong>{countdownSec} 秒</strong> 后使用所选镜像源开始下载（切换镜像源或点右侧可暂停倒计时）
               </span>
               <Button size="small" onClick={() => setCountdownSec(null)}>
-                暂停自动下载
+                暂停倒计时
               </Button>
             </div>
           }

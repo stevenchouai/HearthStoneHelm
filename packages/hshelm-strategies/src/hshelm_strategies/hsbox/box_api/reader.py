@@ -72,6 +72,8 @@ BATTLE_REQUIRED_HINTS = (
 # 覆盖层网页的 URL 特征（方案 §5.1 硬问题④）。
 _OVERLAY_HOST = "hs-web-embed.lushi.163.com"
 _OVERLAY_PATH = "client-jipaiqi"
+# 盒子推荐面板明确提示当前版本/当前局面未适配时的文案特征。
+_UNSUPPORTED_HINTS = ("暂未适配", "暂不支持", "未适配当前版本")
 
 # 单页最多回传的文本长度，防止异常页面拖垮主循环。
 _MAX_TEXT = 20000
@@ -191,6 +193,7 @@ class BoxDomSource:
         self.last_error = ""
         self.last_page_url = ""
         self.last_candidates: list[tuple[str, int, int, int]] = []
+        self.last_unsupported_text = ""
 
     # ---------------------------------------------------------------- 外部接口
     def read_text(self, prefer_hints=()) -> str:
@@ -215,6 +218,7 @@ class BoxDomSource:
             best_key = (0, 0)                 # (prefer 命中数, 动作词得分)
             evaluated = 0
             last_exc = None
+            unsupported_text = ""
             candidates: list[tuple[str, int, int, int]] = []
             for page in pages:
                 try:
@@ -227,18 +231,28 @@ class BoxDomSource:
                     continue
                 hits = sum(text.count(hint) for hint in hints)
                 score = _action_score(text)
+                page_url = str(page.get("url", "") or "")
                 candidates.append(
-                    (page.get("url", ""), len(text), hits, score))
+                    (page_url, len(text), hits, score))
+                if (
+                    score == 0
+                    and not unsupported_text
+                    and (_OVERLAY_PATH in page_url.lower() or "jipaiqi" in page_url.lower())
+                    and any(marker in text for marker in _UNSUPPORTED_HINTS)
+                ):
+                    unsupported_text = text[:160]
                 if (hits, score) > best_key:
                     best_text, best_key = text, (hits, score)
-                    self.last_page_url = page.get("url", "")
+                    self.last_page_url = page_url
                     if hits >= 1 and score >= 3:   # 已命中阶段词且像对局面板
                         break
             self.last_candidates = candidates[:8]
             if best_key[1]:
                 self._next_probe = 0.0
                 self.last_error = ""
+                self.last_unsupported_text = ""
                 return best_text[:_MAX_TEXT]
+            self.last_unsupported_text = unsupported_text
             if last_exc is not None and not evaluated:
                 # 有页面但一条都没读通：当作连接失败，退避，别每秒重连。
                 self._register_failure(last_exc, now)
@@ -408,6 +422,8 @@ class BoxApiRecommendationReader:
             frame = frame_supplier()
             return self._evidence(frame, text)
 
+        if getattr(self.source, "last_unsupported_text", ""):
+            raise OcrRejectedError("box_recommendation_unsupported", (None,))
         if not self.allow_ocr_fallback:
             raise OcrRejectedError("recommendation_not_stable", (None,))
         self._note_fallback()
@@ -422,6 +438,8 @@ class BoxApiRecommendationReader:
         if text:
             return self._evidence(frame, text)
 
+        if getattr(self.source, "last_unsupported_text", ""):
+            raise OcrRejectedError("box_recommendation_unsupported", (None,))
         if not self.allow_ocr_fallback:
             raise OcrRejectedError("recommendation_not_stable", (None,))
         self._note_fallback()

@@ -27,7 +27,7 @@ import numpy as np
 
 HEARTHSTONE_WINDOW_KEYWORDS = ("hearthstone", "炉石传说", "爐石戰記")
 BATTLENET_WINDOW_KEYWORDS = ("battle.net", "战网", "暴雪战网")
-SELF_APP_EXCLUSIONS = ("hearthstonehelm", "hearthhelm", "炉石星舵")
+SELF_APP_EXCLUSIONS = ("hearthpilot-client", "hearthstonehelm", "hearthhelm", "炉石星舵")
 
 # Carbon virtual keycodes
 MAC_VK_Q = 0x0C

@@ -126,7 +126,7 @@ jobs:
           RELEASE_CODE_SIGN_IDENTITY: ${{ secrets.RELEASE_CODE_SIGN_IDENTITY }}
         run: |
           if [ -n "$MACOS_CERT_P12_BASE64" ] && [ -n "$MACOS_CERT_PASSWORD" ] && [ -n "$RELEASE_CODE_SIGN_IDENTITY" ]; then
-            KEYCHAIN_PATH="$RUNNER_TEMP/hearthstonehelm-release.keychain-db"
+            KEYCHAIN_PATH="$RUNNER_TEMP/hearthpilot-client-release.keychain-db"
             KEYCHAIN_PASS="$(openssl rand -hex 24)"
             CERT_PATH="$RUNNER_TEMP/release-cert.p12"
 
@@ -264,10 +264,10 @@ jobs:
             make release-win
           else
             pnpm --dir desktop run dist:win
-            uv run --no-sync python -c "import glob, sys, os; files = [p for p in ['desktop/release/win-unpacked/HearthStoneHelm.exe', *glob.glob('desktop/release/HearthStoneHelm-Portable-*-win-x64.exe')] if os.path.isfile(p)]; assert files, 'No Windows binaries found'; bad = [p for p in files if b'requireAdministrator' in open(p, 'rb').read()]; [print(f'  OK asInvoker (on-demand UAC): {p}') for p in files if p not in bad]; sys.exit(f'Unexpected requireAdministrator in {bad}') if bad else None"
+            uv run --no-sync python -c "import glob, sys, os; files = [p for p in ['desktop/release/win-unpacked/HearthPilot-Client.exe', *glob.glob('desktop/release/HearthPilot-Client-Portable-*-win-x64.exe')] if os.path.isfile(p)]; assert files, 'No Windows binaries found'; bad = [p for p in files if b'requireAdministrator' in open(p, 'rb').read()]; [print(f'  OK asInvoker (on-demand UAC): {p}') for p in files if p not in bad]; sys.exit(f'Unexpected requireAdministrator in {bad}') if bad else None"
             mkdir -p dist/win
-            cp -f desktop/release/HearthStoneHelm-Setup-*-win-x64.exe dist/win/
-            cp -f desktop/release/HearthStoneHelm-Portable-*-win-x64.exe dist/win/
+            cp -f desktop/release/HearthPilot-Client-Setup-*-win-x64.exe dist/win/
+            cp -f desktop/release/HearthPilot-Client-Portable-*-win-x64.exe dist/win/
             uv run --no-sync python -c "import glob, hashlib, os; files = sorted(glob.glob('dist/win/*.exe')); lines = [f'{hashlib.sha256(open(f, \"rb\").read()).hexdigest()}  {os.path.basename(f)}' for f in files]; open('dist/win/SHA256SUMS.txt', 'w', encoding='utf-8', newline='\n').write('\n'.join(lines) + '\n'); print('\n'.join(lines))"
           fi
           ls -lh dist/win/
@@ -310,20 +310,21 @@ jobs:
           cat release-assets/mac/SHA256SUMS.txt release-assets/win/SHA256SUMS.txt > release-assets/SHA256SUMS.txt
 
           cat <<'EOF' > release_notes.template.md
-          ## HearthStoneHelm · 炉石星舵 __TAG__
+          ## HearthPilot-Client __TAG__
 
-          面向 **macOS Apple Silicon（`arm64`）** 与 **Windows 10 / 11（`x64`）** 双端的《炉石传说》决策与智能自动化桌面客户端（**双端标准天梯实机验证通过**，支持全自动挂机、只读 AI 提示浮窗与拟人化交互）。
+          > **项目声明**：本项目（原名 `HearthStoneHelm`，旧仓库链接自动重定向至此）由作者纯粹出于学习 **AI、机器学习（PyTorch）、Python 与 Electron 跨平台桌面技术** 的目的构建。操作层完全基于前人开源项目（`hslegend-arriver` / `HSArriver-Moyu` / `AutoHS`）搬运整合，作者本人未自行生产操作层代码。**本项目永久免费开源，绝不接受任何金钱、付费或赞赏。**
+
+          面向 **macOS Apple Silicon（`arm64`）** 与 **Windows 10 / 11（`x64`）** 双端的开源离线博弈 AI 训练、同种子配对评测与只读策略研究桌面工作台（无端口原生 IPC 架构）。
 
           ### 安装说明 · Windows 10 / 11（x64）
-          1. 下载 **`HearthStoneHelm-Setup-__VER__-win-x64.exe`**（标准安装包）或 **`HearthStoneHelm-Portable-__VER__-win-x64.exe`**（绿色便携版）；
-          2. 默认以标准用户权限（`asInvoker`）静默启动免 UAC 弹窗，仅在启动/重启炉石盒子或控制管理员权限游戏客户端时按需申请管理员权限；
-          3. 内置 CPU 推理、模拟器及 OCR 模型。NVIDIA 用户可在「模型训练」按需下载 CUDA 组件，验证通过后重启生效。盒子模式需自行安装炉石盒子。
-          4. 在 **作战中枢** 默认启用 **盒子 DOM（9222 直读）**，并可自由切换 **盒子 OCR** 与 **HearthPilot 本地模型**，支持一键「启动盒子 / 校验区域 / 校准推荐区域 / 对齐 1920×1080」与盒子掉线自动重拉守护。
+          1. 下载 **`HearthPilot-Client-Setup-__VER__-win-x64.exe`**（标准安装包）或 **`HearthPilot-Client-Portable-__VER__-win-x64.exe`**（绿色便携版）；
+          2. 默认以标准用户权限（`asInvoker`）启动免 UAC 弹窗；
+          3. 内置 Python 3.12、PyTorch CPU、`.NET 10` FasterStone 离线模拟器与官方基线权重。NVIDIA 显卡用户可在「模型训练」按需下载 CUDA 组件，校验通过后重启生效。
 
           ### 安装说明 · macOS Apple Silicon（arm64）
-          1. 下载 **`HearthStoneHelm-__VER__-arm64.dmg`**（或 `HearthStoneHelm-__VER__-arm64-mac.zip`）；
-          2. 将 **`HearthStoneHelm.app`** 拖入 `/Applications` 并启动；
-          3. 已内置 Python、PyTorch、.NET 10 运行时和默认模型。首次使用仅需授予 macOS 辅助功能和屏幕录制权限。仅训练可跳过授权。
+          1. 下载 **`HearthPilot-Client-__VER__-arm64.dmg`**（或 `HearthPilot-Client-__VER__-arm64-mac.zip`）；
+          2. 将 **`HearthPilot-Client.app`** 拖入 `/Applications` 并启动；
+          3. 内置 Python、PyTorch（Apple MPS）、`.NET 10` 运行时与默认权重；仅开展离线模型训练与配对评测可直接点击「仅使用模型训练」跳过系统授权。
           EOF
 
           if [ "$SIGNED" = "adhoc" ]; then
@@ -331,7 +332,7 @@ jobs:
 
           > **macOS 首次打开提示（Ad-Hoc 签名版本）**：若 macOS 提示“无法验证开发者”或“应用已损坏”，在终端执行一次以下命令解除隔离标记即可正常打开：
           > ```bash
-          > xattr -cr /Applications/HearthStoneHelm.app
+          > xattr -cr /Applications/HearthPilot-Client.app
           > ```
           EOF
           fi
@@ -362,14 +363,14 @@ jobs:
         with:
           tag_name: ${{ needs.build-macos.outputs.release_tag }}
           target_commitish: ${{ needs.build-macos.outputs.target_sha }}
-          name: HearthStoneHelm ${{ needs.build-macos.outputs.release_tag }} (macOS & Windows)
+          name: HearthPilot-Client ${{ needs.build-macos.outputs.release_tag }} (macOS & Windows)
           body_path: release_notes.md
           prerelease: ${{ needs.build-macos.outputs.is_prerelease == 'true' }}
           make_latest: ${{ needs.build-macos.outputs.is_prerelease == 'true' && 'false' || 'true' }}
           generate_release_notes: true
           files: |
-            release-assets/mac/HearthStoneHelm-*-arm64.dmg
-            release-assets/mac/HearthStoneHelm-*-arm64-mac.zip
-            release-assets/win/HearthStoneHelm-Setup-*-win-x64.exe
-            release-assets/win/HearthStoneHelm-Portable-*-win-x64.exe
+            release-assets/mac/HearthPilot-Client-*-arm64.dmg
+            release-assets/mac/HearthPilot-Client-*-arm64-mac.zip
+            release-assets/win/HearthPilot-Client-Setup-*-win-x64.exe
+            release-assets/win/HearthPilot-Client-Portable-*-win-x64.exe
             release-assets/SHA256SUMS.txt

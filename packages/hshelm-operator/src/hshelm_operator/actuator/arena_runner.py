@@ -15,6 +15,7 @@ Lifecycle covered:
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -30,13 +31,19 @@ from hshelm_protocol import (
     DraftObservation,
     DraftPhase,
 )
-from hshelm_strategies.arena import HsReplayArenaStatsFeed, PublicArenaDraftStrategy, default_arena_stats_feed
+from hshelm_strategies.arena import (
+    HsBoxArenaDraftStrategy,
+    HsReplayArenaStatsFeed,
+    PublicArenaDraftStrategy,
+    default_arena_stats_feed,
+)
 
 from ..perception.arena_log import (
     ArenaLogTracker,
     arena_power_updates,
     ensure_arena_log_config,
     has_unfinished_power_game,
+    inspect_unfinished_power_game,
 )
 from ..perception.power_log import find_latest_session_dir
 from ..perception.arena_vision import (
@@ -49,7 +56,36 @@ from ..perception.card_catalog import CardCatalog, class_label, default_catalog
 
 
 DRAFT_OVERLAY_PHASES = frozenset({"HERO_PICK", "LEGENDARY_PACKAGE_PICK", "CARD_PICK", "REDRAFT_PICK"})
-DRAFT_OVERLAY_TTL = 4.5
+DRAFT_OVERLAY_TTL = 8.0 if sys.platform == "win32" else 4.5
+_REWARD_CHEST_POINT: tuple[int, int] = (960, 540)
+_REWARD_PARCEL_POINTS: tuple[tuple[int, int], ...] = (
+    (960, 540),   # 中央宝箱 / 钥匙主体
+    (960, 315),   # 正上蓝色发光宝箱（3包/5包布局，实测 y≈300..330）
+    (640, 710),   # 左下奖励包（3包布局卡包位）
+    (1290, 710),  # 右下奖励包（3包布局旅店通票/金币位）
+    (680, 400),   # 左上奖励包（4/5包布局）
+    (1240, 400),  # 右上奖励包（4/5包布局）
+    (960, 730),   # 正下奖励包（5包布局）
+    (960, 820),   # 底部完成按钮兜底
+)
+_REWARD_PAYMENT_VETO_KWS: tuple[str, ...] = (
+    "符文石",
+    "宝珠",
+    "购买",
+    "支付",
+    "充值",
+    "礼包",
+    "合集",
+    "人民币",
+    "￥",
+    "¥",
+    "$",
+    "入场",
+    "获取更多",
+    "獲取更多",
+    "150金币",
+    "300金币",
+)
 
 
 @dataclass
@@ -212,7 +248,11 @@ def decision_to_dict(decision: Optional[DraftDecision], catalog: Optional[CardCa
                 "final_score": round(ev.total_score, 1),
                 "class_rank": ev.class_rank,
                 "fit_notes": list(ev.fit_notes),
-                "source": "public_stats" if ev.from_public_stats else "offline_heuristic",
+                "source": (
+                    "hsbox_dom"
+                    if (decision.provider_id == "hsbox_dom" and ev.from_public_stats)
+                    else ("public_stats" if ev.from_public_stats else "offline_heuristic")
+                ),
                 "notes": [ev.reason] if ev.reason else [],
                 "chosen": ev.slot == decision.chosen_slot,
             }
@@ -220,6 +260,7 @@ def decision_to_dict(decision: Optional[DraftDecision], catalog: Optional[CardCa
     degraded = bool(decision.evaluations) and not any(e.from_public_stats for e in decision.evaluations)
     return {
         "phase": decision.phase,
+        "provider_id": decision.provider_id,
         "chosen_slot": decision.chosen_slot,
         "chosen_card_id": decision.chosen_card_id,
         "chosen_name_zh": decision.chosen_name_zh,
@@ -277,11 +318,20 @@ class ArenaAutomationRunner:
         self._catalog = catalog or default_catalog()
         self.feed = feed or default_arena_stats_feed()
         raw_db = self._catalog.raw_cards_dict() if self._catalog is not None else {}
-        self.strategy: ArenaDraftProvider = strategy or PublicArenaDraftStrategy(
+        fallback_strategy = PublicArenaDraftStrategy(
             feed=self.feed,
             cards_by_id=raw_db,
             allow_network=False,
         )
+        if strategy is not None:
+            self.strategy: ArenaDraftProvider = strategy
+        elif self.config.draft_source == "hsbox" and sys.platform == "win32":
+            self.strategy = HsBoxArenaDraftStrategy(
+                fallback=fallback_strategy,
+                cards_by_id=raw_db,
+            )
+        else:
+            self.strategy = fallback_strategy
         self.perceiver = perceiver or ArenaVisionPerceiver(catalog=self._catalog)
         self.log_tracker = log_tracker or ArenaLogTracker(
             config.log_root,
@@ -309,6 +359,8 @@ class ArenaAutomationRunner:
         self._last_logged_sig: Optional[tuple[Any, ...]] = None
         self._pending_sig: Optional[tuple[Any, ...]] = None
         self._pending_frames: int = 0
+        self._pending_pick_sig: Optional[tuple[Any, ...]] = None
+        self._pending_pick_rates: dict[int, float] = {}
         self._optimistic_hero_class: str = ""
         self._matches_played: int = 0
         self._matches_won: int = 0
@@ -327,8 +379,18 @@ class ArenaAutomationRunner:
             self._stopped_reason = reason
             self._stage = "stopping"
             if in_combat:
-                from . import fsm_action
-                fsm_action.request_immediate_stop()
+                fsm = sys.modules.get("hshelm_operator.actuator.fsm_action")
+                if fsm is not None:
+                    try:
+                        fsm.request_immediate_stop()
+                    except Exception:
+                        pass
+                cd = sys.modules.get("hshelm_operator.actuator.click_driver")
+                if cd is not None:
+                    try:
+                        cd.request_cancel()
+                    except Exception:
+                        pass
 
     def request_stop_after_game(self, enabled: bool = True) -> None:
         with self._lock:
@@ -405,6 +467,22 @@ class ArenaAutomationRunner:
             raise ActionCancelled("stopped")
         return pending.result()
 
+    def _extract_pick_rates_fast(self, frame: Any) -> dict[int, float]:
+        from .click_driver import ActionCancelled
+
+        fn = getattr(self.perceiver, "extract_hsbox_pick_rates_fast", None)
+        if fn is None:
+            return {}
+        if self._ocr_pool is None:
+            return dict(fn(frame) or {})
+        pending = self._ocr_pool.submit(fn, frame)
+        while not pending.done():
+            if self._stop_event.wait(0.04):
+                raise ActionCancelled("stopped")
+        if self.stop_requested:
+            raise ActionCancelled("stopped")
+        return dict(pending.result() or {})
+
     def _click(self, x: int, y: int) -> bool:
         if self.config.advising_only or self._stop_event.is_set():
             return False
@@ -465,7 +543,13 @@ class ArenaAutomationRunner:
     def _clear_draft_overlay(self, *, keep_sidebar: bool = False) -> None:
         with self._lock:
             self._draft_overlay_until = 0.0
-            if not keep_sidebar:
+            if keep_sidebar:
+                if self._draft_sidebar_phase is not None:
+                    self._draft_sidebar_until = max(
+                        self._draft_sidebar_until,
+                        time.monotonic() + DRAFT_OVERLAY_TTL,
+                    )
+            else:
                 self._draft_sidebar_until = 0.0
 
     def _note_draft_phase(self, phase: DraftPhase) -> None:
@@ -529,6 +613,53 @@ class ArenaAutomationRunner:
             "draft_sidebar_phase": sidebar_phase,
         }
 
+    def _box_unavailable_reason(self, *, before_queue: bool = False) -> str:
+        """Check Windows HSBox health; returns non-empty error string if crashed, hung, or CDP dead."""
+        if (
+            sys.platform != "win32"
+            or self.config.advising_only
+            or not self.config.auto_battle
+            or self.config.combat_strategy != "hsbox"
+            or self._battle_runner_fn is not None
+        ):
+            return ""
+        try:
+            from hshelm_strategies.hsbox.box_api.health import (
+                box_queue_gate_error,
+                box_runtime_fault_error,
+            )
+
+            if before_queue:
+                return str(
+                    box_queue_gate_error(
+                        force=True,
+                        stop_event=self._stop_event,
+                    )
+                    or ""
+                )
+            return str(box_runtime_fault_error() or "")
+        except Exception:
+            return ""
+
+    def _prepare_resume_arena_match(self, info: dict[str, Any]) -> bool:
+        """Attach `self._match_updates` to an ongoing confirmed Arena match from its CREATE_GAME offset."""
+        if self._battle_runner_fn is not None:
+            return True
+        path = info.get("path")
+        offset = int(info.get("create_offset") or 0)
+        if path is None:
+            return False
+        try:
+            updates = arena_power_updates(self.config.log_root, path, offset)
+            first = next(updates)
+        except Exception as exc:
+            self._log("WARN", f"[竞技场] 续接进行中竞技场对局失败：{exc}")
+            return False
+        if first is None:
+            return False
+        self._match_updates = chain((first,), updates)
+        return True
+
     # ---------------------------------------------------------------- In-Match Combat Handoff
     def _start_match(self, point: tuple[int, int]) -> bool:
         """Require our own successful queue action and a fresh Arena game in the same session."""
@@ -545,7 +676,9 @@ class ArenaAutomationRunner:
         if self._battle_runner_fn is not None:
             return True
         updates = arena_power_updates(self.config.log_root, path, offset)
-        for _ in range(56):
+        requeue_clicks = 0
+        # 竞技场高胜段位匹配有时需要 1~2 分钟，最长等待 180 秒（随时可 Ctrl+Q 立即取消）
+        for tick in range(225):
             if self.stop_requested:
                 return False
             try:
@@ -556,9 +689,30 @@ class ArenaAutomationRunner:
             if first is not None:
                 self._match_updates = chain((first,), updates)
                 return True
+            # 若点完「开始」10 秒仍未进入匹配（首次点击可能被炉石动画吞掉），检查画面若仍在备战页则补点一次
+            if tick in (14, 28) and requeue_clicks < 2:
+                try:
+                    frame, _ = self._capture()
+                    if frame is not None:
+                        snap = self.log_tracker.snapshot()
+                        perc = self._inspect(
+                            frame,
+                            target_mode=self.config.arena_mode,
+                            hero_class=snap["hero_class"] or self._optimistic_hero_class,
+                            drafted_count=snap["drafted_count"],
+                            draft_mode_log=snap["draft_mode"],
+                            pool_ids=self._current_pool_ids(),
+                            package_lookup=self._lookup_package_ids,
+                        )
+                        if perc.screen == "ready_up" and perc.action_point:
+                            requeue_clicks += 1
+                            self._log("INFO", f"[执行][竞技场] 仍在备战页，补点「开始」进入匹配 ({perc.action_point[0]}, {perc.action_point[1]})")
+                            self._click(*perc.action_point)
+                except Exception:
+                    pass
             if not self._sleep(0.8):
                 return False
-        self._log("WARN", "[竞技场] 未能确认新竞技场对局，停止操作，请手动检查。")
+        self._log("WARN", "[竞技场] 等待匹配超时（180s），未能确认新竞技场对局，已停止操作。")
         return False
 
     def _run_active_arena_match(self) -> Optional[bool]:
@@ -588,6 +742,7 @@ class ArenaAutomationRunner:
         prev_reader, prev_log = fsm.log_iter, fsm.log_state
         prev_generation = fsm.active_game_generation
         prev_cache = fsm._snapshot_cache_key, fsm._snapshot_cache
+        prev_box_stop_reason = getattr(fsm, "box_stop_reason", "")
         prev_cc_root = getattr(cc, "HEARTHSTONE_LOG_ROOT", "")
         prev_log_op_root = getattr(log_op, "HEARTHSTONE_LOG_ROOT", "")
         prev_ls_root = getattr(ls_mod, "HEARTHSTONE_LOG_ROOT", "")
@@ -596,6 +751,7 @@ class ArenaAutomationRunner:
         prev_ls_name = getattr(ls_mod, "MY_NAME", "")
         won_match = None
         completed = False
+        box_stop_msg = ""
         try:
             if self.config.log_root:
                 cc.HEARTHSTONE_LOG_ROOT = self.config.log_root
@@ -607,6 +763,7 @@ class ArenaAutomationRunner:
                 ls_mod.MY_NAME = self.config.player_name
             fsm.quitting_flag = False
             fsm.stop_after_current_game = False
+            fsm.time_begin = time.time()
             fsm.set_runtime_strategy_override(self.config.combat_strategy)
             self._set_stage("battling", f"竞技场对局接管中（出牌策略：{self.config.combat_strategy}）")
             if self.stop_requested:
@@ -617,8 +774,20 @@ class ArenaAutomationRunner:
             if self.config.player_name and getattr(fsm, "log_state", None) is not None:
                 fsm.log_state.MY_NAME = self.config.player_name
             if self._match_updates is not None:
+                discarded_iter = fsm.log_iter
+                if discarded_iter is not None and hasattr(discarded_iter, "close"):
+                    try:
+                        discarded_iter.close()
+                    except Exception:
+                        pass
                 fsm.log_iter = self._match_updates
             while not self.stop_requested and not fsm.quitting_flag:
+                mid_box_err = self._box_unavailable_reason(before_queue=False)
+                if mid_box_err:
+                    fsm.box_stop_reason = mid_box_err
+                    fsm.quitting_flag = True
+                    fsm.shutdown_event.set()
+                    break
                 if not fsm.update_log_state():
                     break
                 ls = fsm.log_state
@@ -650,11 +819,13 @@ class ArenaAutomationRunner:
         except (SystemExit, fsm.ActionCancelled):
             completed = False
         finally:
+            box_stop_msg = str(getattr(fsm, "box_stop_reason", "") or "")
             with self._lock:
                 if self._stage == "battling":
                     self._stage = "post_game"
             click_driver.set_in_battle(False)
             fsm.set_runtime_strategy_override(prev_override)
+            fsm.box_stop_reason = prev_box_stop_reason
             cc.HEARTHSTONE_LOG_ROOT = prev_cc_root
             log_op.HEARTHSTONE_LOG_ROOT = prev_log_op_root
             ls_mod.HEARTHSTONE_LOG_ROOT = prev_ls_root
@@ -675,6 +846,10 @@ class ArenaAutomationRunner:
 
         if self.stop_requested:
             return None
+        if box_stop_msg:
+            self._log("ERROR", f"[竞技场][盒子熔断] {box_stop_msg} 已立即停止挂机并禁止开下一把。")
+            self.request_stop("box_unavailable")
+            return None
         if not completed:
             self._log("WARN", "[竞技场] 对局中断，未确认结算，已停止操作。")
             self.request_stop("match_interrupted")
@@ -689,14 +864,20 @@ class ArenaAutomationRunner:
         return won_match
 
     def _dismiss_post_game_to_arena(self) -> None:
-        """Click through victory/defeat banners until any Arena screen (Ready-Up / Redraft / Rewards) appears."""
+        """Click through victory/defeat/quest banners until any Arena screen (Ready-Up / Redraft / Rewards) appears."""
         if self._stop_event.is_set() or self.config.advising_only:
             return
         self._set_stage("post_game", "对局结束，正在推进结算画面返回竞技场面板…")
-        if not self._sleep(3.2):
+        if not self._sleep(3.0):
             return
         pool_ids = self._current_pool_ids()
-        for _ in range(10):
+        payment_guard_kws = ("通票", "符文石", "宝珠", "金币", "购买", "充值", "礼包", "人民币", "￥", "¥", "$")
+        dismiss_kws = (
+            "胜利", "勝利", "失败", "战败", "戰敗", "平局", "点击继续", "點擊繼續", "点击屏幕", "点击任意", "任意位置",
+            "点按任意", "任务完成", "奖励路线", "经验值", "等级提升", "钥匙", "胜场",
+            "victory", "defeat", "click to continue", "tap to continue",
+        )
+        for _ in range(24):
             if self._stop_event.is_set():
                 return
             self.log_tracker.sync()
@@ -720,18 +901,147 @@ class ArenaAutomationRunner:
                     "rewards",
                     "mode_select",
                     "main_menu",
+                    "ticket_entry",
                 ):
                     return
-                if perc.screen != "ticket_entry":
-                    ticket_blocked_streak = 0
-                    ticket_click_fail_streak = 0
-
-                if perc.screen == "ticket_entry":
+                joined_raw = "".join(str(t or "").strip() for t in perc.raw_lines)
+                joined_lower = joined_raw.lower()
+                if any(k in joined_raw for k in payment_guard_kws):
+                    # 安全红线：结算推进期间绝不点击任何疑似消费/通票弹窗
                     return
-                if any(text.strip() in ("胜利", "失败", "平局", "点击继续") for text in perc.raw_lines):
-                    self._click(960, 650)
+                if perc.screen == "post_game" or any(k in joined_lower for k in dismiss_kws):
+                    pt = perc.action_point or (960, 650)
+                    self._log("INFO", f"[执行][竞技场] 对局结算点击继续返回竞技场 ({pt[0]}, {pt[1]})")
+                    self._click(pt[0], pt[1])
             if not self._sleep(1.2):
                 return
+
+    def _claim_arena_rewards(self, first_perc: ArenaScreenPerception) -> bool:
+        """Multi-step Arena reward claiming: click chest -> open all reward parcels -> click Done -> verify exit."""
+        if self._stop_event.is_set() or self.config.advising_only:
+            return False
+        self._set_stage("rewards", first_perc.note or "本轮竞技场结束，正在打开宝箱领取奖励…")
+        pool_ids = self._current_pool_ids()
+        chest_opened = False
+        done_clicks = 0
+        parcel_idx = 0
+        unknown_after_done = 0
+        unknown_without_progress = 0
+
+        for step in range(26):
+            if self._stop_event.is_set():
+                return False
+            self.log_tracker.sync()
+            log_snap = self.log_tracker.snapshot()
+
+            if step == 0:
+                perc = first_perc
+            else:
+                frame, _ = self._capture()
+                if frame is None:
+                    if not self._sleep(0.8):
+                        return False
+                    continue
+                perc = self._inspect(
+                    frame,
+                    target_mode=self.config.arena_mode,
+                    hero_class=log_snap["hero_class"] or self._optimistic_hero_class,
+                    drafted_count=log_snap["drafted_count"],
+                    draft_mode_log=log_snap["draft_mode"],
+                    pool_ids=pool_ids,
+                    package_lookup=self._lookup_package_ids,
+                    in_rewards_flow=True,
+                )
+
+            # Exited rewards cleanly back to Arena lobby / mode select / main menu / next draft.
+            # Never exit on `ticket_entry` while Arena.log still confirms IN_REWARDS (a revealed
+            # "旅店通票 x1" reward card is NOT a ticket-purchase screen!).
+            if perc.screen in ("mode_select", "main_menu", "hero_pick", "ready_up") or (
+                perc.screen == "ticket_entry" and log_snap["draft_mode"] != "IN_REWARDS"
+            ):
+                self._log("INFO", "[操作确认][竞技场] 奖励已结算，已返回竞技场界面")
+                return True
+
+            if done_clicks > 0 and perc.screen == "unknown" and log_snap["draft_mode"] == "NO_ACTIVE_DRAFT":
+                self._log("INFO", "[操作确认][竞技场] 奖励已结算，本轮竞技场已结束")
+                return True
+
+            joined_raw = "".join(str(t or "").strip() for t in perc.raw_lines).lower()
+            if any(k in joined_raw for k in _REWARD_PAYMENT_VETO_KWS):
+                # Safety redline: never click inside reward loop if any real-money / shop / entry prompt appears
+                self._log("INFO", "[操作确认][竞技场] 检测到入场/商店界面，退出领奖流程交由入场逻辑处理")
+                return True
+
+            if perc.screen == "rewards":
+                unknown_after_done = 0
+                unknown_without_progress = 0
+                reward_act = str((perc.extra or {}).get("reward_action") or "open_boxes")
+
+                if reward_act == "click_done" and perc.action_point and done_clicks < 2:
+                    pt = perc.action_point
+                    self._log("INFO", f"[执行][竞技场] 本轮竞技场结束，点击「完成/领取」结束领奖 ({pt[0]}, {pt[1]})")
+                    if self._click(pt[0], pt[1]):
+                        done_clicks += 1
+                    if not self._sleep(1.8):
+                        return False
+                    continue
+
+                if not chest_opened:
+                    pt = perc.action_point if reward_act == "open_chest" and perc.action_point else _REWARD_CHEST_POINT
+                    self._log("INFO", f"[执行][竞技场] 本轮竞技场结束，点击中央宝箱开启奖励 ({pt[0]}, {pt[1]})")
+                    if self._click(pt[0], pt[1]):
+                        chest_opened = True
+                    if not self._sleep(1.8):
+                        return False
+                    continue
+
+                # Sweep reward parcels (or re-click done after full sweep if a parcel blocked Done)
+                if reward_act == "click_done" and perc.action_point and parcel_idx > 0 and parcel_idx % len(_REWARD_PARCEL_POINTS) == 0:
+                    pt = perc.action_point
+                    self._log("INFO", f"[执行][竞技场] 再次点击「完成/领取」结束领奖 ({pt[0]}, {pt[1]})")
+                    if self._click(pt[0], pt[1]):
+                        done_clicks += 1
+                    if not self._sleep(1.8):
+                        return False
+                    continue
+
+                pt = _REWARD_PARCEL_POINTS[parcel_idx % len(_REWARD_PARCEL_POINTS)]
+                parcel_idx += 1
+                self._log("INFO", f"[执行][竞技场] 点击开启竞技场奖励包 ({pt[0]}, {pt[1]})")
+                self._click(pt[0], pt[1])
+                if not self._sleep(0.75):
+                    return False
+                continue
+
+            # Unknown screen during active reward session:
+            # 1) After clicking Done: 2 consecutive unknown frames mean rewards screen has already dismissed.
+            if done_clicks > 0:
+                unknown_after_done += 1
+                if unknown_after_done >= 2:
+                    self._log("INFO", "[操作确认][竞技场] 奖励界面已关闭")
+                    return True
+                if not self._sleep(1.0):
+                    return False
+                continue
+
+            # 2) After clicking Chest open: unopened glowing reward boxes have no text yet,
+            #    so sweep the safe center parcel positions until reward text /「完成」appears.
+            if chest_opened and parcel_idx < len(_REWARD_PARCEL_POINTS):
+                pt = _REWARD_PARCEL_POINTS[parcel_idx]
+                parcel_idx += 1
+                self._log("INFO", f"[执行][竞技场] 点击开启未翻开的奖励包 ({pt[0]}, {pt[1]})")
+                self._click(pt[0], pt[1])
+                if not self._sleep(0.75):
+                    return False
+                continue
+
+            unknown_without_progress += 1
+            if unknown_without_progress >= 3:
+                return False
+            if not self._sleep(1.0):
+                return False
+
+        return done_clicks > 0
 
     # ---------------------------------------------------------------- Draft Step Handlers
     def _evaluate_candidates(
@@ -739,12 +1049,16 @@ class ArenaAutomationRunner:
         phase: DraftPhase,
         candidates: tuple[DraftCandidate, ...],
         log_snap: dict[str, Any],
+        extra: Optional[dict[str, Any]] = None,
         *,
         redraft_cuts_remaining: Optional[int] = None,
     ) -> DraftDecision:
         hero_cls = log_snap["hero_class"] or self._optimistic_hero_class
         drafted = tuple(log_snap["drafted_cards"])
         pick_index = 0 if phase == "HERO_PICK" else (len(drafted) + 1)
+        metadata: dict[str, Any] = {}
+        if extra and extra.get("hsbox_pick_rates"):
+            metadata["hsbox_pick_rates"] = dict(extra["hsbox_pick_rates"])
         obs = DraftObservation(
             arena_mode=self.config.arena_mode,
             phase=phase,
@@ -755,15 +1069,20 @@ class ArenaAutomationRunner:
             wins=int(log_snap["wins"]),
             losses=int(log_snap["losses"]),
             redraft_cuts_remaining=redraft_cuts_remaining,
+            metadata=metadata,
         )
         decision = self.strategy.decide_draft(obs)
         sig = (phase, tuple(c.card_id for c in candidates))
         with self._lock:
             self._last_decision = decision
             self._last_decision_ts = time.time()
+            now = time.monotonic()
             self._draft_overlay_until = (
-                time.monotonic() + DRAFT_OVERLAY_TTL if phase in DRAFT_OVERLAY_PHASES else 0.0
+                now + DRAFT_OVERLAY_TTL if phase in DRAFT_OVERLAY_PHASES else 0.0
             )
+            if phase in DRAFT_OVERLAY_PHASES or phase == "REDRAFT_CUT":
+                self._draft_sidebar_phase = phase
+                self._draft_sidebar_until = max(self._draft_sidebar_until, now + DRAFT_OVERLAY_TTL)
             already_logged = self._last_logged_sig == sig
             self._last_logged_sig = sig
 
@@ -772,7 +1091,8 @@ class ArenaAutomationRunner:
             for ev in decision.evaluations:
                 star = "★" if ev.slot == decision.chosen_slot else " "
                 parts.append(f"{star}[{ev.slot + 1}]{ev.name_zh}({ev.total_score:.1f})")
-            prefix = "[竞技场建议]" if self.config.advising_only else "[策略推荐][竞技场]"
+            src_tag = "盒子DOM" if decision.provider_id == "hsbox_dom" else "HSReplay"
+            prefix = f"[竞技场建议/{src_tag}]" if self.config.advising_only else f"[策略推荐/{src_tag}]"
             self._log(
                 "INFO",
                 f"{prefix} {phase} 第 {pick_index} 抓：{' | '.join(parts)} → 推荐「{decision.chosen_name_zh}」（{decision.reason}）",
@@ -795,6 +1115,177 @@ class ArenaAutomationRunner:
         with self._lock:
             self._pending_sig = None
             self._pending_frames = 0
+            self._pending_pick_sig = None
+            self._pending_pick_rates = {}
+
+    def _build_hsbox_dom_candidates(
+        self,
+        offer: Any,
+        ocr_by_slot: Optional[dict[int, DraftCandidate]] = None,
+    ) -> list[DraftCandidate]:
+        raw_db = self._catalog.raw_cards_dict() if self._catalog is not None else {}
+        ocr_map = ocr_by_slot or {}
+        dom_slot_points = ((510, 440), (790, 440), (1070, 440))
+        dom_candidates: list[DraftCandidate] = []
+        for idx, rec in enumerate(offer.cards):
+            meta = raw_db.get(rec.card_id) or {}
+            pkg_ids = self._lookup_package_ids(rec.card_id) if rec.card_id else ()
+            pkg_names = tuple(
+                str((raw_db.get(pid) or {}).get("name") or pid)
+                for pid in pkg_ids
+            )
+            cost = rec.cost
+            if cost is None and meta.get("cost") is not None:
+                try:
+                    cost = int(meta["cost"])
+                except (TypeError, ValueError):
+                    cost = None
+            ocr_cand = ocr_map.get(idx)
+            def_pt = dom_slot_points[min(2, max(0, idx))]
+            click_pt = def_pt
+            if ocr_cand is not None and ocr_cand.click_point is not None:
+                ox, oy = ocr_cand.click_point
+                if abs(ox - def_pt[0]) <= 85 and 280 <= oy <= 620:
+                    click_pt = (ox, oy)
+            dom_candidates.append(
+                DraftCandidate(
+                    slot=idx,
+                    card_id=rec.card_id,
+                    name_zh=rec.name_zh or str(meta.get("name") or rec.card_id),
+                    hero_class=str(meta.get("cardClass") or ""),
+                    card_type=str(meta.get("type") or ""),
+                    cost=cost,
+                    package_card_ids=pkg_ids,
+                    package_names_zh=pkg_names,
+                    click_point=click_pt,
+                )
+            )
+        return dom_candidates
+
+    def _try_hsbox_dom_card_pick_fast_path(
+        self,
+        frame: Any,
+        log_snap: dict[str, Any],
+        *,
+        hero_pending: bool,
+        awaiting_manual_entry: bool,
+    ) -> Optional[ArenaScreenPerception]:
+        """Fast Windows HSBox DOM card-pick perception (~0.5s vs ~5.2s full-frame OCR).
+
+        Only activates mid-draft (0 < drafted_count < 30, past Hero Pick & Pick 1 Legendary Package)
+        and requires live visual confirmation (`>= 2` HSBox `选择率` plaques on the current frame)
+        so Esc menus, disconnect popups, confirm dialogs, or Ready-Up screens always fall back to
+        full-frame safety inspection.
+        """
+        if (
+            not isinstance(self.strategy, HsBoxArenaDraftStrategy)
+            or self.config.draft_source != "hsbox"
+            or hero_pending
+            or awaiting_manual_entry
+        ):
+            return None
+        draft_mode = str(log_snap.get("draft_mode") or "").upper()
+        drafted_count = int(log_snap.get("drafted_count") or 0)
+        if draft_mode not in ("DRAFTING", "REDRAFTING") or not (0 < drafted_count < 30):
+            return None
+        with self._lock:
+            cur_stage = self._stage
+            pending_sig = self._pending_sig
+            pending_pick_sig = self._pending_pick_sig
+            pending_pick_rates = dict(self._pending_pick_rates)
+        if cur_stage not in ("card_pick", "legendary_pick", "redraft_pick"):
+            return None
+        is_paddle_fn = getattr(self.perceiver, "_is_paddle_ocr", None)
+        if not (callable(is_paddle_fn) and is_paddle_fn()):
+            return None
+        try:
+            offer = self.strategy.dom_client.read_active_offer()
+        except Exception:
+            return None
+        if offer is None or len(offer.cards) != 3 or offer.is_legendary:
+            return None
+
+        phase: DraftPhase = "REDRAFT_PICK" if draft_mode == "REDRAFTING" else "CARD_PICK"
+        dom_sig = (phase, tuple(c.card_id for c in offer.cards))
+
+        # Frame 2 stability confirm: Frame 1 already proved the 3 HSBox `选择率` plaques visually
+        # on screen ~0.5s ago, and `/client-jipaiqi/arena` DOM still shows the exact same 3 cards ->
+        # skip redundant 2nd OCR (0ms instead of 5.0s!).
+        if pending_sig == dom_sig and pending_pick_sig == dom_sig and len(pending_pick_rates) >= 2:
+            pick_rates = pending_pick_rates
+        else:
+            pick_rates = self._extract_pick_rates_fast(frame)
+            if len(pick_rates) < 2:
+                return None
+            with self._lock:
+                self._pending_pick_sig = dom_sig
+                self._pending_pick_rates = dict(pick_rates)
+
+        dom_candidates = self._build_hsbox_dom_candidates(offer)
+        return ArenaScreenPerception(
+            screen="card_pick",
+            draft_phase=phase,
+            candidates=tuple(dom_candidates),
+            note=f"盒子 DOM 极速识别卡牌三选一（{' / '.join(c.name_zh for c in dom_candidates)}）",
+            extra={
+                "hsbox_pick_rates": pick_rates,
+                "candidates_from_hsbox_dom": True,
+                "hsbox_fast_path": True,
+            },
+        )
+
+    def _reconcile_hsbox_dom_offer(
+        self,
+        perc: ArenaScreenPerception,
+        log_snap: dict[str, Any],
+    ) -> ArenaScreenPerception:
+        """In Windows HSBox DOM mode, replace noisy OCR card names with exact 3-card IDs from `/client-jipaiqi/arena`.
+
+        Visual classification still strictly gates WHICH screen we are on (never clicks during hero_confirm,
+        ticket_entry, ready_up, rewards, etc.); HSBox DOM provides exact CardIDs/names so OCR jitter never
+        stalls stability or misidentifies a legendary package.
+        """
+        if not isinstance(self.strategy, HsBoxArenaDraftStrategy) or self.config.draft_source != "hsbox":
+            return perc
+        is_card_screen = perc.screen in ("legendary_pick", "card_pick")
+        if not is_card_screen:
+            if perc.screen != "unknown":
+                return perc
+            joined = "".join("".join(str(t or "").split()) for t in perc.raw_lines)
+            has_draft_heading = any(k in joined for k in ("构筑套牌", "为你的套牌选择", "传说团队", "选择一张", "选一张"))
+            has_veto = any(
+                k in joined
+                for k in ("选择英雄", "英雄技能", "包含卡牌", "30/30", "做好准备", "通票", "符文石", "购买", "确认", "确定", "选择")
+            )
+            if not has_draft_heading or has_veto:
+                return perc
+        try:
+            offer = self.strategy.dom_client.read_active_offer()
+        except Exception:
+            return perc
+        if offer is None or len(offer.cards) != 3:
+            return perc
+
+        ocr_by_slot = {int(c.slot): c for c in perc.candidates}
+        dom_candidates = self._build_hsbox_dom_candidates(offer, ocr_by_slot)
+
+        is_legend = offer.is_legendary or perc.screen == "legendary_pick" or any(bool(c.package_card_ids) for c in dom_candidates)
+        if log_snap.get("draft_mode") == "REDRAFTING":
+            scr, phase = "card_pick", "REDRAFT_PICK"
+        elif is_legend:
+            scr, phase = "legendary_pick", "LEGENDARY_PACKAGE_PICK"
+        else:
+            scr, phase = "card_pick", "CARD_PICK"
+        return ArenaScreenPerception(
+            screen=scr,
+            draft_phase=phase,
+            candidates=tuple(dom_candidates),
+            action_point=perc.action_point,
+            secondary_point=perc.secondary_point,
+            raw_lines=perc.raw_lines,
+            note=f"盒子 DOM 识别到{'传说组合包' if is_legend else '卡牌'}三选一（{' / '.join(c.name_zh for c in dom_candidates)}）",
+            extra={**(perc.extra or {}), "candidates_from_hsbox_dom": True},
+        )
 
     def _wait_for_pick_advance(
         self,
@@ -803,36 +1294,104 @@ class ArenaAutomationRunner:
         prev_sig: tuple[Any, ...],
         chosen_cand: DraftCandidate,
         is_hero: bool,
+        is_confirm_step: bool = False,
     ) -> None:
-        """Wait for `Arena.log` `pick_seq` to advance; only commit optimistic pick if screen candidates actually changed."""
-        for _ in range(8):
-            if not self._sleep(0.28):
+        """Wait for `Arena.log` `pick_seq` or HSBox DOM offer to advance; keep sidebar alive across transition."""
+        use_hsbox_dom = (
+            not is_hero
+            and not is_confirm_step
+            and isinstance(self.strategy, HsBoxArenaDraftStrategy)
+            and self.config.draft_source == "hsbox"
+        )
+        prev_card_ids = prev_sig[1] if len(prev_sig) >= 2 else ()
+
+        log_advanced = False
+        poll_steps = 14 if use_hsbox_dom else 8
+        poll_dt = 0.18 if use_hsbox_dom else 0.28
+
+        for step in range(poll_steps):
+            if not self._sleep(poll_dt):
                 return
             self.log_tracker.sync()
             cur = self.log_tracker.snapshot()
             if cur["pick_seq"] > prev_pick_seq:
-                self._clear_draft_overlay(keep_sidebar=True)
-                return
+                log_advanced = True
+                if not use_hsbox_dom:
+                    self._clear_draft_overlay(keep_sidebar=True)
+                    return
+
+            if use_hsbox_dom:
+                cur_mode = str(cur.get("draft_mode") or "").upper()
+                cur_count = int(cur.get("drafted_count") or 0)
+                if log_advanced and (
+                    cur_count >= 30
+                    or cur_mode in ("ACTIVE_DRAFT_DECK", "EDITING_DECK", "IN_REWARDS", "NO_ACTIVE_DRAFT")
+                ):
+                    self._clear_draft_overlay(keep_sidebar=True)
+                    self._sleep(0.45)
+                    return
+
+                # Keep sidebar & card-plaque lease alive while Hearthstone finishes the ~0.8s card-flip
+                # animation so the top score plaques never blink out between consecutive card picks.
+                with self._lock:
+                    now = time.monotonic()
+                    if self._draft_sidebar_phase is not None:
+                        self._draft_sidebar_until = max(self._draft_sidebar_until, now + DRAFT_OVERLAY_TTL)
+                    if self._draft_overlay_until > 0.0:
+                        self._draft_overlay_until = max(self._draft_overlay_until, now + DRAFT_OVERLAY_TTL)
+
+                if step >= 1:
+                    try:
+                        offer = self.strategy.dom_client.read_active_offer()
+                    except Exception:
+                        offer = None
+                    if offer is not None and len(offer.cards) == 3:
+                        cur_ids = tuple(c.card_id for c in offer.cards)
+                        if cur_ids != prev_card_ids:
+                            if not log_advanced:
+                                self.log_tracker.record_optimistic_pick(
+                                    chosen_cand.card_id,
+                                    hero_class=self._optimistic_hero_class,
+                                    package_card_ids=chosen_cand.package_card_ids,
+                                )
+                            # Wait briefly for Hearthstone's flip animation & HSBox `选择率` plaques to finish drawing
+                            # before our fast-path grabs Frame 1 and swaps the plaques cleanly in-place.
+                            self._sleep(0.55)
+                            return
+                    elif log_advanced and offer is None:
+                        # HSBox `/arena` panel unavailable while Arena.log already advanced (e.g. non-DOM / end of pick)
+                        self._clear_draft_overlay(keep_sidebar=True)
+                        self._sleep(0.65)
+                        return
+
+        if log_advanced:
+            self._clear_draft_overlay(keep_sidebar=True)
+            return
 
         if self.stop_requested:
             return
+        # Refresh sidebar lease before fallback transition OCR so slow CPU OCR never hides the sidebar mid-pick.
+        self._clear_draft_overlay(keep_sidebar=True)
         frame, _ = self._capture()
         if frame is None:
-            self._clear_draft_overlay(keep_sidebar=True)
             return
         snap = self.log_tracker.snapshot()
         if snap["pick_seq"] > prev_pick_seq:
-            self._clear_draft_overlay()
+            self._clear_draft_overlay(keep_sidebar=True)
             return
-        verify_perc = self._inspect(
-            frame,
-            target_mode=self.config.arena_mode,
-            hero_class=snap["hero_class"] or self._optimistic_hero_class,
-            drafted_count=snap["drafted_count"],
-            draft_mode_log=snap["draft_mode"],
-            pool_ids=self._current_pool_ids(),
-            package_lookup=self._lookup_package_ids,
-        )
+        inspect_kw: dict[str, Any] = {
+            "target_mode": self.config.arena_mode,
+            "hero_class": snap["hero_class"] or self._optimistic_hero_class,
+            "drafted_count": snap["drafted_count"],
+            "draft_mode_log": snap["draft_mode"],
+            "pool_ids": self._current_pool_ids(),
+            "package_lookup": self._lookup_package_ids,
+        }
+        if use_hsbox_dom:
+            inspect_kw["skip_card_repair"] = True
+        verify_perc = self._inspect(frame, **inspect_kw)
+        if not is_hero:
+            verify_perc = self._reconcile_hsbox_dom_offer(verify_perc, snap)
         new_sig = (verify_perc.draft_phase, tuple(c.card_id for c in verify_perc.candidates))
         if new_sig == prev_sig:
             # Same 3 candidates still on screen -> click was swallowed or animation stalled; do NOT inflate card count!
@@ -900,25 +1459,56 @@ class ArenaAutomationRunner:
         except Exception as exc:
             self._log("WARN", f"[竞技场] 检查 log.config [Arena] 失败（继续使用纯视觉模式）：{exc}")
 
-        if not self.config.advising_only and has_unfinished_power_game(self.config.log_root):
-            self._log("WARN", "[竞技场] 检测到未结束的对局，已停止操作，请手动完成后重新启动。")
-            self.request_stop("unowned_game")
-            self._set_stage("stopped")
-            return self.snapshot()
+        resuming_arena_match: Optional[dict[str, Any]] = None
+        if not self.config.advising_only:
+            unfinished = inspect_unfinished_power_game(self.config.log_root)
+            if unfinished is not None:
+                if self.config.auto_battle and unfinished.get("is_arena"):
+                    box_err = self._box_unavailable_reason(before_queue=True)
+                    if box_err:
+                        self._log("ERROR", f"[竞技场][盒子熔断] {box_err} 无法续接当前竞技场对局。")
+                        self.request_stop("box_unavailable")
+                        self._set_stage("stopped")
+                        return self.snapshot()
+                    resuming_arena_match = unfinished
+                else:
+                    gtype = str(unfinished.get("game_type") or "")
+                    detail = f"（类型：{gtype}）" if gtype else ""
+                    self._log(
+                        "WARN",
+                        f"[竞技场] 检测到未结束的对局{detail}，已停止操作，请手动完成后重新启动。",
+                    )
+                    self.request_stop("unowned_game")
+                    self._set_stage("stopped")
+                    return self.snapshot()
 
-        # 2. Warm up OCR & fetch public HSReplay Arena card stats snapshot
+        # 2. Warm up OCR & initialize selected draft source (HSBox DOM or public HSReplay fallback)
         self.perceiver.warmup_async()
-        snap = self.feed.snapshot(allow_network=False)
-        if snap is None or not snap.pool_card_ids:
-            self._log(
-                "WARN",
-                f"[竞技场] 公开胜率接口暂不可达（{self.feed.last_error or '离线'}），已自动降级为本地 cards.json 身材关键词启发式选牌。",
-            )
-        else:
+        if self.config.draft_source == "hsbox" and sys.platform == "win32":
+            hero_prefetched = 0
+            if isinstance(self.strategy, HsBoxArenaDraftStrategy):
+                try:
+                    hero_prefetched = len(self.strategy.dom_client.read_hero_stats(self.config.arena_mode))
+                except Exception:
+                    hero_prefetched = 0
             self._log(
                 "SYS",
-                f"[竞技场] 公开竞技场胜率库已就绪：{len(snap.pool_card_ids)} 张当期卡牌、{len(snap.legendary_packages)} 组传说组合包（{snap.source}）。",
+                f"[竞技场] 选牌引擎已启用「网易炉石盒子 DOM」（端口 9222 实时读取选卡指南/精确卡ID/评分/弃牌推荐"
+                + (f"，已预热 {hero_prefetched} 职业盒子胜率" if hero_prefetched else "")
+                + "）。",
             )
+        else:
+            snap = self.feed.snapshot(allow_network=False)
+            if snap is None or not snap.pool_card_ids:
+                self._log(
+                    "WARN",
+                    f"[竞技场] 公开胜率接口暂不可达（{self.feed.last_error or '离线'}），已自动降级为本地 cards.json 身材关键词启发式选牌。",
+                )
+            else:
+                self._log(
+                    "SYS",
+                    f"[竞技场] 公开竞技场胜率库已就绪：{len(snap.pool_card_ids)} 张当期卡牌、{len(snap.legendary_packages)} 组传说组合包（{snap.source}）。",
+                )
 
         hero_pending = False
         run_entered = False
@@ -939,6 +1529,41 @@ class ArenaAutomationRunner:
         redraft_stall_streak = 0
         last_redraft_sig: Optional[tuple[str, ...]] = None
         try:
+            if resuming_arena_match is not None and not self._stop_event.is_set():
+                self.log_tracker.sync()
+                gtype = str(resuming_arena_match.get("game_type") or "GT_ARENA")
+                self._log("SYS", f"[竞技场] 检测到进行中的竞技场对局（{gtype}），直接续接当前对战…")
+                if not self._prepare_resume_arena_match(resuming_arena_match):
+                    self._log("WARN", "[竞技场] 无法同步当前进行中的竞技场日志状态，已安全停止。")
+                    self.request_stop("unowned_game")
+                    return self.snapshot()
+                run_entered = True
+                if self._capture_fn is None and not self.stop_requested:
+                    try:
+                        from ..viewport.get_screen import focus_hearthstone_if_present
+
+                        self._startup_focus_attempted = True
+                        focus_hearthstone_if_present()
+                    except Exception:
+                        pass
+                won = self._run_active_arena_match()
+                if self.stop_requested:
+                    return self.snapshot()
+                self._log(
+                    "SYS",
+                    f"[竞技场] 续接的第 {self._matches_played} 局对局结束（{'胜利' if won else '失利' if won is False else '已结算'}）",
+                )
+                if self.stop_after_game:
+                    self._stopped_reason = "stop_after_game"
+                    self._log("SYS", "[竞技场] 续接对局已结束，已按「本局后停止」优雅停止。")
+                    return self.snapshot()
+                post_box_err = self._box_unavailable_reason(before_queue=True)
+                if post_box_err:
+                    self._log("ERROR", f"[竞技场][盒子熔断] {post_box_err} 已禁止开下一把并自动停止挂机。")
+                    self._stopped_reason = "box_unavailable"
+                    return self.snapshot()
+                self._log("SYS", "[竞技场] 准备继续下一局竞技场对战…")
+
             while not self._stop_event.is_set():
                 self.log_tracker.sync()
 
@@ -959,16 +1584,32 @@ class ArenaAutomationRunner:
 
                 log_snap = self.log_tracker.snapshot()
                 eff_hero_class = log_snap["hero_class"] or self._optimistic_hero_class
-                perc: ArenaScreenPerception = self._inspect(
+                fast_perc = self._try_hsbox_dom_card_pick_fast_path(
                     frame,
-                    target_mode=self.config.arena_mode,
-                    hero_class=eff_hero_class,
-                    drafted_count=log_snap["drafted_count"],
-                    draft_mode_log=log_snap["draft_mode"],
-                    pool_ids=self._current_pool_ids(),
-                    package_lookup=self._lookup_package_ids,
-                    ticket_flow_state=ticket_flow_state,
+                    log_snap,
+                    hero_pending=hero_pending,
+                    awaiting_manual_entry=awaiting_manual_entry,
                 )
+                if fast_perc is not None:
+                    perc = fast_perc
+                else:
+                    skip_repair = (
+                        isinstance(self.strategy, HsBoxArenaDraftStrategy)
+                        and self.config.draft_source == "hsbox"
+                    )
+                    loop_inspect_kw: dict[str, Any] = {
+                        "target_mode": self.config.arena_mode,
+                        "hero_class": eff_hero_class,
+                        "drafted_count": log_snap["drafted_count"],
+                        "draft_mode_log": log_snap["draft_mode"],
+                        "pool_ids": self._current_pool_ids(),
+                        "package_lookup": self._lookup_package_ids,
+                        "ticket_flow_state": ticket_flow_state,
+                    }
+                    if skip_repair:
+                        loop_inspect_kw["skip_card_repair"] = True
+                    perc = self._inspect(frame, **loop_inspect_kw)
+                    perc = self._reconcile_hsbox_dom_offer(perc, log_snap)
 
                 if perc.extra and perc.extra.get("detected_hero_class") and not eff_hero_class:
                     with self._lock:
@@ -981,7 +1622,18 @@ class ArenaAutomationRunner:
                     pending_nav_action = ""
                 elif pending_nav_action == "main_menu" and (
                     perc.screen not in ("main_menu", "loading", "unknown")
-                    or (perc.screen == "unknown" and log_snap["draft_mode"] == "NO_ACTIVE_DRAFT")
+                    or (
+                        perc.screen == "unknown"
+                        and log_snap["draft_mode"]
+                        in (
+                            "NO_ACTIVE_DRAFT",
+                            "DRAFTING",
+                            "ACTIVE_DRAFT_DECK",
+                            "REDRAFTING",
+                            "EDITING_DECK",
+                            "IN_REWARDS",
+                        )
+                    )
                 ):
                     self._log("INFO", "[操作确认][竞技场] 已进入竞技场界面")
                     pending_nav_action = ""
@@ -1020,7 +1672,8 @@ class ArenaAutomationRunner:
 
                     sig = (perc.draft_phase, tuple(c.card_id for c in perc.candidates))
                     if not self._confirm_candidate_stability(sig):
-                        if not self._sleep(0.32):
+                        settle_dt = 0.50 if (perc.extra or {}).get("hsbox_fast_path") else 0.32
+                        if not self._sleep(settle_dt):
                             break
                         continue
                     if not self.config.advising_only and has_unfinished_power_game(self.config.log_root):
@@ -1041,7 +1694,7 @@ class ArenaAutomationRunner:
                     self._set_stage("advising", perc.note or "等待竞技场选英雄 / 选牌画面…")
                     if perc.screen in ("hero_pick", "legendary_pick", "card_pick", "redraft_cut") and perc.candidates:
                         phase = perc.draft_phase or "CARD_PICK"
-                        self._evaluate_candidates(phase, perc.candidates, log_snap)
+                        self._evaluate_candidates(phase, perc.candidates, log_snap, extra=perc.extra)
                     if not self._sleep(self.config.poll_interval_sec):
                         break
                     continue
@@ -1090,7 +1743,7 @@ class ArenaAutomationRunner:
                     self._log("INFO", f"[执行][竞技场] 主菜单点击「竞技模式」({pt[0]}, {pt[1]})")
                     if self._click(pt[0], pt[1]):
                         pending_nav_action = "main_menu"
-                    if not self._sleep(1.8):
+                    if not self._sleep(2.2):
                         break
                     continue
 
@@ -1154,7 +1807,7 @@ class ArenaAutomationRunner:
 
                     if (
                         not run_entered
-                        and ticket_step_clicks < 6
+                        and ticket_step_clicks < 10
                         and not perc.action_point
                         and ticket_act == "blocked"
                         and ticket_blocked_streak < 3
@@ -1165,7 +1818,7 @@ class ArenaAutomationRunner:
                             break
                         continue
 
-                    if run_entered or ticket_step_clicks >= 6 or not perc.action_point:
+                    if run_entered or ticket_step_clicks >= 10 or not perc.action_point:
                         raw_preview = " / ".join(t.strip() for t in perc.raw_lines[:16] if t.strip())
                         preview_note = f"（状态：{ticket_act}，画面文本：{raw_preview}）" if raw_preview else f"（状态：{ticket_act}）"
                         if not _pause_for_manual_entry(
@@ -1278,9 +1931,11 @@ class ArenaAutomationRunner:
                         ticket_flow_state = "mode_selected"
                     elif ticket_act == "enter_ticket":
                         if entry_ticket_clicked:
+                            raw_preview = " / ".join(t.strip() for t in perc.raw_lines[:14] if t.strip())
+                            preview_note = f"（画面文本：{raw_preview}）" if raw_preview else ""
                             if not _pause_for_manual_entry(
                                 "点击入场后未推进，请手动确认入场，进选牌后自动继续。",
-                                "[竞技场] 点击通票入场后画面未推进，为防重复点击已转为等待手动入场。",
+                                f"[竞技场] 点击通票入场后画面未推进{preview_note}，为防重复点击已转为等待手动入场。",
                             ):
                                 break
                             continue
@@ -1429,10 +2084,11 @@ class ArenaAutomationRunner:
                     phase = perc.draft_phase or ("HERO_PICK" if perc.screen == "hero_pick" else "CARD_PICK")
                     stage_key = "redraft_pick" if phase == "REDRAFT_PICK" else perc.screen
                     self._set_stage(stage_key, perc.note)
-                    decision = self._evaluate_candidates(phase, perc.candidates, log_snap)
+                    decision = self._evaluate_candidates(phase, perc.candidates, log_snap, extra=perc.extra)
                     sig = (phase, tuple(c.card_id for c in perc.candidates))
                     if not self._confirm_candidate_stability(sig):
-                        if not self._sleep(0.32):
+                        settle_dt = 0.50 if (perc.extra or {}).get("hsbox_fast_path") else 0.32
+                        if not self._sleep(settle_dt):
                             break
                         continue
 
@@ -1463,6 +2119,7 @@ class ArenaAutomationRunner:
                             prev_sig=sig,
                             chosen_cand=chosen_cand,
                             is_hero=(perc.screen == "hero_pick"),
+                            is_confirm_step=True,
                         )
                     else:
                         self._wait_for_pick_advance(
@@ -1542,6 +2199,16 @@ class ArenaAutomationRunner:
                     )
                     break
 
+                if perc.screen == "post_game":
+                    self._reset_stability()
+                    self._set_stage("post_game", perc.note or "对局结算中，点击继续返回竞技场…")
+                    pt = perc.action_point or (960, 650)
+                    self._log("INFO", f"[执行][竞技场] 对局结算点击继续返回竞技场 ({pt[0]}, {pt[1]})")
+                    self._click(pt[0], pt[1])
+                    if not self._sleep(1.4):
+                        break
+                    continue
+
                 if perc.screen == "ready_up":
                     self._reset_stability()
                     self._set_stage("ready_up", perc.note)
@@ -1554,6 +2221,14 @@ class ArenaAutomationRunner:
                         self._log("SYS", "[竞技场] 已按「本局后停止」请求停在竞技场备战界面。")
                         break
 
+                    pre_queue_box_err = self._box_unavailable_reason(before_queue=True)
+                    if pre_queue_box_err:
+                        self._log("ERROR", f"[竞技场][盒子熔断] {pre_queue_box_err} 已禁止点击「开始」开启下一把。")
+                        self._stopped_reason = "box_unavailable"
+                        break
+
+                    next_match_no = self._matches_played + 1
+                    self._log("INFO", f"[执行][竞技场] 点击「开始」进入第 {next_match_no} 局竞技场匹配 ({(perc.action_point or (1050, 885))[0]}, {(perc.action_point or (1050, 885))[1]})")
                     if not perc.action_point or not self._start_match(perc.action_point):
                         if not self.stop_requested:
                             self._stopped_reason = "match_unconfirmed"
@@ -1561,20 +2236,29 @@ class ArenaAutomationRunner:
                     won = self._run_active_arena_match()
                     if self.stop_requested:
                         break
-                    self._log("SYS", f"[竞技场] 对局结束（{'胜利' if won else '失利' if won is False else '已结算'}）")
+                    self._log("SYS", f"[竞技场] 第 {self._matches_played} 局对局结束（{'胜利' if won else '失利' if won is False else '已结算'}）")
                     if self.stop_after_game:
                         self._stopped_reason = "stop_after_game"
+                        self._log("SYS", "[竞技场] 本局对战已结束，已按「本局后停止」优雅停止。")
                         break
+                    post_box_err = self._box_unavailable_reason(before_queue=True)
+                    if post_box_err:
+                        self._log("ERROR", f"[竞技场][盒子熔断] {post_box_err} 已禁止继续下一把并停止挂机。")
+                        self._stopped_reason = "box_unavailable"
+                        break
+                    self._log("SYS", "[竞技场] 准备继续下一局竞技场对战…")
                     continue
 
                 if perc.screen == "rewards":
                     self._reset_stability()
-                    self._set_stage("rewards", perc.note)
-                    pt = perc.action_point or (960, 860)
-                    self._log("INFO", f"[执行][竞技场] 本轮竞技场结束，点击领取奖励 ({pt[0]}, {pt[1]})")
-                    self._click(pt[0], pt[1])
-                    if not self._sleep(2.0):
+                    claimed = self._claim_arena_rewards(perc)
+                    if self.stop_requested:
                         break
+                    if not claimed:
+                        self._log("WARN", "[竞技场] 奖励界面暂未确认完全退出，继续检测画面…")
+                        if not self._sleep(1.2):
+                            break
+                        continue
                     self.log_tracker.reset()
                     run_entered = False
                     ticket_flow_state = ""
@@ -1589,10 +2273,19 @@ class ArenaAutomationRunner:
                     ticket_click_fail_streak = 0
                     with self._lock:
                         self._optimistic_hero_class = ""
+                    if self.stop_after_game:
+                        self._stopped_reason = "stop_after_game"
+                        self._log("SYS", "[竞技场] 本轮竞技场奖励已结算，已按「本局后停止」停止。")
+                        break
                     if not self.config.auto_new_ticket:
                         self._stopped_reason = "run_rewards_claimed"
-                        self._log("SYS", "[竞技场] 本轮竞技场奖励已结算完毕，自动化已停止。")
+                        self._log("SYS", "[竞技场] 本轮竞技场奖励已结算完毕，未开启自动入场，自动化已停止。")
                         break
+                    self._log(
+                        "SYS",
+                        f"[竞技场] 本轮奖励已领完，已开启自动入场，准备开启下一轮竞技场"
+                        f"（无票自动金币购票：{'开启' if self.config.auto_buy_ticket_gold else '关闭'}）…",
+                    )
                     continue
 
                 # Unknown / transition animation screen

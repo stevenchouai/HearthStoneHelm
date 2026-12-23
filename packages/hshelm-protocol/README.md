@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README_EN.md)
 
-MIT 协议的开放策略协议与数据契约包，被 `hshelm-operator`、`hshelm-strategies`、`hshelm-sim-pilot`、`hshelm-strategy-template` 及 HearthStoneHelm 桌面端共同依赖。
+MIT 协议的开放策略协议与数据契约包，被 `hshelm-operator`、`hshelm-strategies`、`hshelm-sim-pilot`、`hshelm-strategy-template` 及 HearthPilot-Client 桌面端共同依赖。
 
 ## 核心契约
 

@@ -20,7 +20,7 @@ class RootErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('[HearthStoneHelm] Uncaught React render error:', error, info.componentStack);
+    console.error('[HearthPilot-Client] Uncaught React render error:', error, info.componentStack);
     this.setState({ componentStack: info.componentStack || '' });
   }
 
@@ -57,7 +57,7 @@ class RootErrorBoundary extends React.Component<
           }}
         >
           <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 10 }}>
-            炉石星舵 · 渲染异常保护
+            HearthPilot-Client (HPC) · 渲染异常保护
           </div>
           <h1 style={{ margin: '0 0 10px', fontSize: 20, fontWeight: 700 }}>
             界面渲染发生意外中断

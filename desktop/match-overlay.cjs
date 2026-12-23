@@ -4,7 +4,7 @@ const WINDOW_GAP = 8;
 const SIDE_WIDTH = 204;
 const COMPACT_WIDTH = 174;
 
-function arenaOverlayLayout(client, phase) {
+function arenaOverlayLayout(client, phase, options = {}) {
   if (client.width < 480 || client.height < 300) return null;
   // Hearthstone letterboxes vertically to 16:9 on taller 16:10 displays (e.g. MacBook Retina),
   // and anchors the 3-choice draft tray inside the centered 4:3 stage of that active viewport.
@@ -15,7 +15,12 @@ function arenaOverlayLayout(client, phase) {
 
   const isHero = phase === 'HERO_PICK';
   const isLegendary = phase === 'LEGENDARY_PACKAGE_PICK';
-  const proportion = isHero ? 0.525 : isLegendary ? 0.555 : 0.54;
+  // On Windows, NetEase HSBox renders its own `强度 | 选择率` plaque right underneath the 3 cards
+  // (y≈55%..62%). Placing our 3 score plaques in the open band ABOVE the cards avoids all overlap.
+  const aboveCards = Boolean(options.aboveCards);
+  const proportion = aboveCards
+    ? (isHero ? 0.115 : isLegendary ? 0.08 : 0.085)
+    : (isHero ? 0.525 : isLegendary ? 0.555 : 0.54);
   const offset = Math.min(
     Math.round(contentTop + contentH * proportion),
     client.height - 96,
@@ -126,6 +131,83 @@ function arenaSidebarLayout(rect, options = {}) {
   };
 }
 
+function windowsArenaOverlayLayout(client, frame, gameDisplay, displays, dockRight, phase, hasCards = true) {
+  const scores = arenaOverlayLayout(client, phase, { aboveCards: true });
+  if (!scores) return null;
+  // 与天梯保持完全一致：Windows 窗口化下优先把侧边栏停靠在炉石外框外侧（右侧优先，其次左侧），
+  // 全屏或外侧放不下时自动回退到窗口内侧。
+  const side = windowsOverlayLayout(client, frame, gameDisplay, displays, dockRight);
+  if (!side) {
+    const fallback = arenaSidebarLayout(client, { win32: true, dockRight });
+    return {
+      x: client.x,
+      y: client.y,
+      width: client.width,
+      maxHeight: client.height,
+      sidebarOnly: false,
+      draftOffset: scores.y - client.y,
+      draftLayout: {
+        top: scores.y - client.y,
+        slotCenters: scores.slotCenters,
+        plaqueWidth: scores.plaqueWidth,
+      },
+      sidebar: fallback,
+      compact: fallback.compact,
+    };
+  }
+  const isActiveDraftPhase = ['HERO_PICK', 'LEGENDARY_PACKAGE_PICK', 'CARD_PICK', 'REDRAFT_PICK'].includes(phase);
+  // Keep overlay window bounds steady across card-to-card transitions during active drafting so
+  // Windows DWM never flashes/resizes the sidebar back and forth on every single pick.
+  if (!hasCards && !isActiveDraftPhase) {
+    return {
+      x: side.x,
+      y: side.y,
+      width: side.width,
+      maxHeight: side.maxHeight,
+      sidebarOnly: true,
+      draftOffset: scores.y - side.y,
+      draftLayout: {
+        top: scores.y - side.y,
+        slotCenters: scores.slotCenters.map((cx) => Math.round(cx + (client.x - side.x))),
+        plaqueWidth: scores.plaqueWidth,
+      },
+      sidebar: {
+        left: 0,
+        top: 0,
+        width: side.width,
+        maxHeight: side.maxHeight,
+        compact: side.compact,
+      },
+      compact: side.compact,
+    };
+  }
+  const winX = Math.min(client.x, side.x);
+  const winY = Math.min(client.y, side.y);
+  const winRight = Math.max(client.x + client.width, side.x + side.width);
+  const winBottom = Math.max(client.y + client.height, side.y + side.maxHeight);
+  return {
+    x: winX,
+    y: winY,
+    width: Math.round(winRight - winX),
+    maxHeight: Math.round(winBottom - winY),
+    sidebarOnly: false,
+    draftOffset: Math.round(scores.y - winY),
+    draftLayout: {
+      top: Math.round(scores.y - winY),
+      slotCenters: scores.slotCenters.map((cx) => Math.round(cx + (client.x - winX))),
+      plaqueWidth: scores.plaqueWidth,
+    },
+    sidebar: {
+      left: Math.round(side.x - winX),
+      top: Math.round(side.y - winY),
+      width: side.width,
+      maxHeight: side.maxHeight,
+      compact: side.compact,
+    },
+    compact: side.compact,
+  };
+}
+
 function bindMatchOverlay(main, getOverlayIndexPath) {
   const { BrowserWindow, ipcMain, screen } = require('electron');
   let panel = null;
@@ -220,12 +302,26 @@ function bindMatchOverlay(main, getOverlayIndexPath) {
     if (!rect || rect.width < 320 || rect.height < 240) return null;
     const dockRight = Boolean(latest?.dockRight);
     if (latest.kind === 'arena') {
+      if (win32) {
+        const frame = game.frame ? screen.screenToDipRect(null, game.frame) : rect;
+        const hasCards = Array.isArray(latest.cards) && latest.cards.length > 0;
+        return windowsArenaOverlayLayout(
+          rect,
+          frame,
+          screen.getDisplayMatching(rect),
+          screen.getAllDisplays(),
+          dockRight,
+          latest.phase,
+          hasCards,
+        );
+      }
       const scores = arenaOverlayLayout(rect, latest.phase);
       if (!scores) return null;
-      const sidebar = arenaSidebarLayout(rect, { win32, dockRight });
+      const sidebar = arenaSidebarLayout(rect, { win32: false, dockRight });
       return {
         ...rect,
         maxHeight: rect.height,
+        sidebarOnly: false,
         draftOffset: scores.y - rect.y,
         draftLayout: {
           top: scores.y - rect.y,
@@ -249,7 +345,7 @@ function bindMatchOverlay(main, getOverlayIndexPath) {
       x: Math.round(layout.x),
       y: Math.round(layout.y),
       width: layout.width,
-      height: latest.kind === 'arena'
+      height: latest.kind === 'arena' && !layout.sidebarOnly
         ? layout.maxHeight
         : Math.max(80, Math.min(Math.round(height), Math.floor(layout.maxHeight))),
     };
@@ -309,7 +405,7 @@ function bindMatchOverlay(main, getOverlayIndexPath) {
     height = 0;
     stopRect = null;
     const win = new BrowserWindow({
-      title: '炉石星舵 · 对局',
+      title: 'HPC · 对局',
       width: process.platform === 'win32' ? SIDE_WIDTH : 370,
       height: 500, show: false, frame: false,
       transparent: true, backgroundColor: '#00000000',
@@ -358,7 +454,7 @@ function bindMatchOverlay(main, getOverlayIndexPath) {
     }
     latest = data;
     clearTimeout(expiry);
-    expiry = setTimeout(hide, 5000);
+    expiry = setTimeout(hide, 35000);
     if (!panel || panel.isDestroyed()) create(indexHtmlPath);
     if (ready && panel && !panel.isDestroyed()) {
       present();
@@ -391,4 +487,11 @@ function bindMatchOverlay(main, getOverlayIndexPath) {
   });
 }
 
-module.exports = { bindMatchOverlay, windowsOverlayLayout, arenaOverlayLayout, darwinSidebarLayout, arenaSidebarLayout };
+module.exports = {
+  bindMatchOverlay,
+  windowsOverlayLayout,
+  windowsArenaOverlayLayout,
+  arenaOverlayLayout,
+  darwinSidebarLayout,
+  arenaSidebarLayout,
+};

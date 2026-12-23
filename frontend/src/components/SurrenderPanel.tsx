@@ -101,9 +101,9 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
     try {
       const res = await api.saveConcede(concede);
       if (!res.ok) {
-        message.error(res.error || '保存低胜率投降失败');
+        message.error(res.error || '保存胜率早停阈值失败');
       } else {
-        message.success(res.message || 'AI 低胜率投降配置已保存并立即生效');
+        message.success(res.message || 'AI 胜率早停阈值已保存并立即生效');
         await onRefreshStatus();
       }
     } catch (err) {
@@ -162,8 +162,8 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
       const res = await api.saveSurrenderRules(rulesCfg, confirmNow);
       if (res.needs_confirm) {
         Modal.confirm({
-          title: '当前对局已命中此投降规则',
-          content: res.error || '保存后当前正在进行的这一局将立即触发认输，是否确认保存？',
+          title: '当前对局已命中此终止规则',
+          content: res.error || '保存后当前对局将立即触发结束流程，是否确认保存？',
           okText: '确认保存并生效',
           okButtonProps: { danger: true },
           cancelText: '取消',
@@ -175,7 +175,7 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
         const detail = (res.errors || []).map((e) => e.message).filter(Boolean).join('；');
         message.error(detail ? `${res.error}：${detail}` : res.error || '保存失败');
       } else {
-        message.success(res.message || '对手卡组识别投降规则已保存');
+        message.success(res.message || '对手卡组识别终止规则已保存');
         await onRefreshStatus();
       }
     } catch (err) {
@@ -237,10 +237,10 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
                 <div>
                   <div className="hs-eyebrow">
                     <FlagBanner size={14} weight="bold" />
-                    <span>AI 胜率评估投降</span>
+                    <span>AI 胜率早停（Early Stopping）</span>
                   </div>
                   <Title level={5} style={{ margin: '4px 0 0' }}>
-                    低胜率自动认输（节省劣势垃圾时间）
+                    低胜率阈值早停当前对局
                   </Title>
                 </div>
                 <Switch
@@ -252,12 +252,12 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
               </div>
 
               <Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 13 }}>
-                当 HearthPilot 评估我方当前回合胜率连续 N 个回合低于设定阈值时，自动点击右下角齿轮执行认输并开始下一局。
+                当 HearthPilot 评估我方当前回合胜率连续 N 个回合低于设定阈值时，触发提前结束当前对局流程（配置源自上游适配层）。
               </Text>
 
               <div style={{ marginTop: 20 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                  <Text strong>投降胜率阈值 (%)</Text>
+                  <Text strong>低胜率阈值 (%)</Text>
                   <InputNumber
                     size="small"
                     min={1}
@@ -288,7 +288,7 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
                 <div>
                   <Text strong>连续低胜率回合数</Text>
                   <div style={{ fontSize: 12, color: 'var(--hs-text-muted)' }}>
-                    建议设为 2 回合，防止单回合偶发场面波动误投
+                    建议设为 2 回合，防止单回合偶发场面波动误判早停
                   </div>
                 </div>
                 <InputNumber
@@ -330,7 +330,7 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
                   icon={<FloppyDisk size={16} />}
                   onClick={handleSaveConcede}
                 >
-                  保存胜率投降配置
+                  保存早停阈值配置
                 </Button>
               </div>
             </div>
@@ -345,10 +345,10 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
                 <div>
                   <div className="hs-eyebrow">
                     <Trophy size={14} weight="bold" />
-                    <span>段位达标停机与看门狗守护</span>
+                    <span>目标阈值停机与看门狗守护</span>
                   </div>
                   <Title level={5} style={{ margin: '4px 0 0' }}>
-                    传说目标停机 & 掉线自动恢复
+                    目标条件停机 & 异常恢复守护
                   </Title>
                 </div>
                 <Switch
@@ -369,8 +369,8 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
                     value={rankStop.action}
                     onChange={(v) => setRankStop((p) => ({ ...p, action: v }))}
                     options={[
-                      { value: 'stop', label: '达到目标段位后停止挂机' },
-                      { value: 'keep', label: '控分模式（超标则开局投降）' },
+                      { value: 'stop', label: '达到目标分段后停止实测' },
+                      { value: 'keep', label: '区间维持模式（超阈值时提前早停）' },
                     ]}
                   />
                 </Col>
@@ -383,7 +383,7 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
                     value={rankStop.mode}
                     onChange={(v) => setRankStop((p) => ({ ...p, mode: v }))}
                     options={[
-                      { value: 'legend', label: '上传说即达标' },
+                      { value: 'legend', label: '达到传说分段即停机' },
                       { value: 'legend_number', label: '达到指定传说名次' },
                     ]}
                   />
@@ -423,7 +423,7 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <Space size={8}>
                   <ShieldCheck size={18} weight="duotone" style={{ color: 'var(--hs-accent)' }} />
-                  <Text strong>常驻看门狗守护（炉石闪退/卡死、盒子掉线自动重启恢复）</Text>
+                  <Text strong>常驻看门狗守护（客户端无响应/外部进程异常时尝试恢复）</Text>
                 </Space>
                 <Switch
                   checked={Boolean(resident.enabled)}
@@ -489,10 +489,10 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
             <div>
               <div className="hs-eyebrow">
                 <Stack size={14} weight="bold" />
-                <span>对手卡组识别自动投降（支持运行中热更新）</span>
+                <span>对手卡组识别规则（支持运行中热更新）</span>
               </div>
               <Title level={5} style={{ margin: '4px 0 0' }}>
-                遇到指定天敌职业或标志性单卡时立即投降
+                识别到指定职业或标志性单卡时提前结束对局
               </Title>
             </div>
 
@@ -523,7 +523,7 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
               showIcon
               icon={<WarningCircle size={18} />}
               style={{ marginTop: 12, borderRadius: 10 }}
-              message={`本局已命中投降规则：${status.surrenders.hit}`}
+              message={`本局已命中终止规则：${status.surrenders.hit}`}
             />
           )}
 
@@ -531,7 +531,7 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
             <div style={{ padding: '28px 0' }}>
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="暂未添加针对卡组投降规则，点击右上角「新增卡组规则」按对手职业 + 关键卡牌配置"
+                description="暂未添加对手卡组识别规则，点击右上角「新增卡组规则」按对手职业 + 关键卡牌配置"
               />
             </div>
           ) : (
@@ -575,7 +575,7 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
                           规则 #{rIdx + 1}
                         </Tag>
                         <Input
-                          placeholder="规则名称（如：天敌防战）"
+                          placeholder="规则名称（如：特定防守套牌）"
                           value={rule.name}
                           onChange={(e) =>
                             updateDeckRule(rIdx, (old) => ({ ...old, name: e.target.value }))
@@ -678,7 +678,7 @@ export const SurrenderPanel: React.FC<SurrenderPanelProps> = ({ status, onRefres
                               mode="tags"
                               showSearch
                               style={{ flex: 1, minWidth: 280 }}
-                              placeholder="输入中文卡名自动检索（支持选多张同组或回车输入）"
+                              placeholder="输入中文卡名即时检索（支持选多张同组或回车输入）"
                               value={cond.card || []}
                               onSearch={handleCardSearch}
                               filterOption={false}

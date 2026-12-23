@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hshelm-operator"
 version = "0.2.0"
-description = "Cross-platform GPL-3.0 Hearthstone live operator SDK: Power.log perception, viewport/ROI, human-like actuation, guardian, telemetry, and external strategy plugin runners"
+description = "Cross-platform GPL-3.0 Power.log state-machine parser, viewport utilities, telemetry, and external policy plugin runners (ported from hslegend-arriver for study and offline replay)"
 readme = "README.md"
 license = { text = "GPL-3.0-only" }
 requires-python = ">=3.12,<3.13"

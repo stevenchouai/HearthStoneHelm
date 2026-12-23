@@ -7,10 +7,10 @@ from __future__ import annotations
 from pathlib import Path
 
 #: ASCII 协议标识（供 HTTP BaseHTTPRequestHandler `Server:` 响应头使用，必须纯 ASCII 以满足 latin-1 规范）。
-NAME = "HearthStoneHelm"
+NAME = "HearthPilot-Client"
 
-#: 面向界面展示的中英文品牌名。
-DISPLAY_NAME = "炉石星舵 · HearthStoneHelm"
+#: 面向界面展示的品牌名。
+DISPLAY_NAME = "HearthPilot-Client"
 
 #: 版本号 = 发布日期，格式 ``YYYY.MM.DD``。
 VERSION = "2026.12.19"

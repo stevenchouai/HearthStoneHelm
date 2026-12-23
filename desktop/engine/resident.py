@@ -628,31 +628,31 @@ def recover_box_async(box_reason: str) -> None:
         from . import automation
 
         try:
-            state.log("WARN", f"常驻：检测到炉石盒子掉线/无响应（{box_reason}），尝试自动重启盒子并恢复挂机……")
+            state.log("WARN", f"守护：检测到炉石盒子掉线/无响应（{box_reason}），尝试重启盒子并恢复 AI 实测……")
             ok, err = ensure_box_ready(force_restart=True)
             if not ok:
                 fail_count = note_recovery_failure("box_recover_failed", err)
-                alert(f"常驻盒子恢复失败（累计失败 {fail_count} 次）：{err}")
+                alert(f"守护盒子恢复失败（累计失败 {fail_count} 次）：{err}")
                 with state.CTRL.lock:
                     state.CTRL.stopped_by = "box_unavailable"
                     state.CTRL.last_error = err or box_reason
                 request_pause("box_unavailable")
                 return
             if stop_reason() or not resident_enabled():
-                state.log("WARN", "常驻：盒子恢复期间收到停止或关闭守护请求，不再自动恢复挂机。")
+                state.log("WARN", "守护：盒子恢复期间收到停止或关闭守护请求，不再恢复 AI 实测。")
                 return
             started = automation.api_start({"keep_score": True, "keep_schedule": True})
             if not (started or {}).get("ok"):
                 msg = str((started or {}).get("error") or "未知原因")
                 fail_count = note_recovery_failure("box_restart_start_failed", msg)
-                alert(f"常驻盒子重启后恢复挂机失败（累计失败 {fail_count} 次）：{msg}")
+                alert(f"守护盒子重启后恢复 AI 实测失败（累计失败 {fail_count} 次）：{msg}")
                 with state.CTRL.lock:
                     state.CTRL.stopped_by = "box_unavailable"
                     state.CTRL.last_error = msg
                 request_pause("box_unavailable")
                 return
-            count = note_recovery_success("box_unavailable", "炉石盒子已重启并恢复挂机")
-            state.log("SYS", f"✅ 常驻第 {count} 次恢复成功：炉石盒子已自动重启，自动化已恢复继续挂机。")
+            count = note_recovery_success("box_unavailable", "炉石盒子已重启并恢复 AI 实测")
+            state.log("SYS", f"✅ 守护第 {count} 次恢复成功：炉石盒子已重启，AI 实测已恢复。")
         except Exception as exc:
             hs_logging.log_exception("常驻盒子恢复异常", emit_fn=state.log)
             alert(f"常驻盒子恢复异常：{exc}")
@@ -669,10 +669,10 @@ def _start_after_ready(label: str) -> bool:
 
     stop = stop_reason()
     if stop:
-        state.log("WARN", f"{label}：收到停止/急停请求（{stop}），不启动自动化。")
+        state.log("WARN", f"{label}：收到停止/急停请求（{stop}），不启动 AI 实测。")
         return False
     if not resident_enabled():
-        state.log("WARN", f"{label}：守护已被关闭，本次不启动自动化。")
+        state.log("WARN", f"{label}：守护已被关闭，本次不启动 AI 实测。")
         return False
     box_ok, box_err = ensure_box_ready()
     if not box_ok:
@@ -685,12 +685,12 @@ def _start_after_ready(label: str) -> bool:
         with state.CTRL.lock:
             already_running = state.CTRL.automation_thread is not None
         if already_running:
-            state.log("SYS", f"{label}：自动化已在运行，转入常驻监督。")
+            state.log("SYS", f"{label}：AI 实测已在运行，转入常驻守护。")
             return True
-        state.log("ERROR", f"{label}：重新开始自动化失败：{message}")
-        alert(f"{label}失败：自动化没能启动（{message}）。")
+        state.log("ERROR", f"{label}：重新开始 AI 实测失败：{message}")
+        alert(f"{label}失败：AI 实测没能启动（{message}）。")
         return False
-    state.log("SYS", f"✅ {label}完成：自动化已开始，继续挂机。")
+    state.log("SYS", f"✅ {label}完成：AI 实测已继续运行。")
     return True
 
 
@@ -777,15 +777,15 @@ def _arm_worker(cfg: dict[str, Any]) -> bool:
             if not automation.hearthstone_window_ready():
                 state.log("SYS", f"{label}：炉石没在运行，先把它拉起来……")
                 if not _launch_hearthstone():
-                    alert(f"{label}失败：炉石没能自动启动；本次不启动自动化。")
+                    alert(f"{label}失败：炉石未能启动；本次不启动 AI 实测。")
                     return False
             fsm = _fsm()
             _reset_log_reader(fsm)
             if _log_in_game(fsm):
                 if stop_reason():
-                    state.log("WARN", f"{label}已中止：收到停止/急停请求，不会启动自动化。")
+                    state.log("WARN", f"{label}已中止：收到停止/急停请求，不会启动 AI 实测。")
                     return False
-                state.log("SYS", f"{label}：日志显示已在局内，直接续跑自动化。")
+                state.log("SYS", f"{label}：日志显示已在局内，直接续跑 AI 实测。")
                 ok = _start_after_ready(label)
                 return ok
 
@@ -807,11 +807,11 @@ def _arm_worker(cfg: dict[str, Any]) -> bool:
                 ok = _start_after_ready(label)
                 return ok
             if not result.get("ok"):
-                message = result.get("message") or "自动进入对战未完成"
+                message = result.get("message") or "进入对战未完成"
                 if result.get("stage") == "aborted" or stop_reason():
-                    state.log("WARN", f"{label}已取消：{message}；不会启动自动化。")
+                    state.log("WARN", f"{label}已取消：{message}；不会启动 AI 实测。")
                     return False
-                alert(f"{label}失败：{message}；本次不启动自动化。")
+                alert(f"{label}失败：{message}；本次不启动 AI 实测。")
                 return False
 
             if stop_reason():
@@ -821,7 +821,7 @@ def _arm_worker(cfg: dict[str, Any]) -> bool:
             picked = _select_mode_with_retry(mode)
             if not picked.get("ok"):
                 if not stop_reason():
-                    alert(f"{label}失败：切换模式「{mode}」未成功（{picked.get('error')}）；本次不启动自动化。")
+                    alert(f"{label}失败：切换模式「{mode}」未成功（{picked.get('error')}）；本次不启动 AI 实测。")
                 return False
 
             deck_index = cfg.get("deck_index")
@@ -839,7 +839,7 @@ def _arm_worker(cfg: dict[str, Any]) -> bool:
             return ok
         except Exception as exc:
             hs_logging.log_exception("控制台未捕获异常", emit_fn=state.log)
-            alert(f"{label}异常：{exc}；本次不启动自动化。")
+            alert(f"{label}异常：{exc}；本次不启动 AI 实测。")
             return False
         finally:
             if not ok:
@@ -898,14 +898,14 @@ def _start_automation_cb() -> bool:
     if in_game:
         stop = stop_reason()
         if stop:
-            state.log("WARN", f"常驻：收到停止/急停请求（{stop}），不在局内续跑自动化。")
+            state.log("WARN", f"守护：收到停止/急停请求（{stop}），不在局内续跑 AI 实测。")
             return False
         try:
             return bool((automation.api_start({"keep_score": True, "keep_schedule": True}) or {}).get("ok"))
         except Exception as exc:
-            alert(f"自动重开自动化失败：{exc}")
+            alert(f"重开 AI 实测失败：{exc}")
             return False
-    state.log("SYS", "常驻：自动化未运行且日志不在局内，走「进对战→模式→卡组」装配，不做盲启动。")
+    state.log("SYS", "守护：AI 实测未运行且日志不在局内，走「进对战→模式→卡组」装配，不做盲启动。")
     return _arm_dispatch()
 
 
@@ -981,19 +981,19 @@ def _recover_worker(cfg: dict[str, Any], reason: str) -> bool:
                 if not result.get("ok") and not in_game:
                     if result.get("stage") == "aborted" or stop_reason():
                         return _abort_recovery("cancelled", "常驻恢复已取消：收到手动急停请求。")
-                    message = result.get("message") or "自动进入对战未完成"
+                    message = result.get("message") or "进入对战未完成"
                     fail_count = note_recovery_failure("enter_battle_failed", message)
-                    alert(f"常驻恢复失败（累计失败 {fail_count} 次）：{message}；不会启动自动化。")
+                    alert(f"守护恢复失败（累计失败 {fail_count} 次）：{message}；不会启动 AI 实测。")
                     finish_recovery(False)
-                    state.restart_finish("recover_failed", False, f"常驻恢复：进入对战失败（{message}）")
+                    state.restart_finish("recover_failed", False, f"守护恢复：进入对战失败（{message}）")
                     return False
 
             stop = stop_reason()
             if stop:
-                return _abort_recovery(stop, "常驻恢复在进入对战后被停止。")
+                return _abort_recovery(stop, "守护恢复在进入对战后被停止。")
 
             if in_game:
-                state.log("SYS", "常驻恢复：日志显示已在局内（重连成功），直接续跑自动化。")
+                state.log("SYS", "守护恢复：日志显示已在局内（重连成功），直接续跑 AI 实测。")
             else:
                 mode = str(cfg.get("mode") or "standard")
                 state.restart_stage("selecting_mode")
@@ -1022,9 +1022,9 @@ def _recover_worker(cfg: dict[str, Any], reason: str) -> bool:
             state.restart_stage("starting")
             stop = stop_reason()
             if stop:
-                return _abort_recovery(stop, "常驻恢复在启动自动化前被停止。")
+                return _abort_recovery(stop, "守护恢复在启动 AI 实测前被停止。")
             if not resident_enabled():
-                state.log("WARN", "常驻已被关闭：本次恢复不启动自动化。")
+                state.log("WARN", "守护已被关闭：本次恢复不启动 AI 实测。")
                 finish_recovery(False)
                 disable()
                 state.restart_finish("cancelled", False, "守护已关闭")
@@ -1032,26 +1032,26 @@ def _recover_worker(cfg: dict[str, Any], reason: str) -> bool:
             box_ok, box_err = ensure_box_ready()
             if not box_ok:
                 fail_count = note_recovery_failure("box_not_ready", box_err)
-                alert(f"常驻恢复失败（累计失败 {fail_count} 次）：炉石盒子未就绪：{box_err}")
+                alert(f"守护恢复失败（累计失败 {fail_count} 次）：炉石盒子未就绪：{box_err}")
                 finish_recovery(False)
-                state.restart_finish("recover_failed", False, f"常驻恢复：炉石盒子未就绪（{box_err}）")
+                state.restart_finish("recover_failed", False, f"守护恢复：炉石盒子未就绪（{box_err}）")
                 return False
             started = automation.api_start({"keep_score": True, "keep_schedule": True})
             if not (started or {}).get("ok"):
                 message = (started or {}).get("error") or "未知原因"
                 fail_count = note_recovery_failure("start_failed", message)
-                alert(f"常驻恢复失败（累计失败 {fail_count} 次）：重新开始自动化失败：{message}")
+                alert(f"守护恢复失败（累计失败 {fail_count} 次）：重新开始 AI 实测失败：{message}")
                 finish_recovery(False)
-                state.restart_finish("recover_failed", False, f"常驻恢复：重新开始自动化失败：{message}")
+                state.restart_finish("recover_failed", False, f"守护恢复：重新开始 AI 实测失败：{message}")
                 return False
 
-            count = note_recovery_success(reason, "自动化已重新开始")
+            count = note_recovery_success(reason, "AI 实测已重新开始")
             note = (
-                f"常驻第 {count} 次恢复成功（本次运行累计：成功 {count} / "
-                f"失败 {_RESIDENT_RECOVERY_FAIL_COUNT}）：自动化已重新开始，继续挂机。"
+                f"守护第 {count} 次恢复成功（本次运行累计：成功 {count} / "
+                f"失败 {_RESIDENT_RECOVERY_FAIL_COUNT}）：AI 实测已恢复运行。"
             )
             state.log("SYS", f"✅ {note}")
-            state.restart_finish("recovered", True, "常驻恢复：已重启并继续挂机")
+            state.restart_finish("recovered", True, "守护恢复：已重启并恢复 AI 实测")
             finish_recovery(True, note)
             return True
         except Exception as exc:
@@ -1156,9 +1156,9 @@ def busy_reason() -> Optional[str]:
     if st == "countdown":
         return "守护正在倒计时；请等它开始后再手动操作。"
     if st == "starting":
-        return "守护正在启动自动化；请稍候再手动操作。"
+        return "守护正在启动 AI 实测；请稍候再手动操作。"
     if st == "recovering":
-        return "守护正在自动恢复；请等它结束后再手动操作。"
+        return "守护正在执行恢复；请等结束后再手动操作。"
     return None
 
 
@@ -1273,7 +1273,7 @@ def api_resident(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     with state.CTRL.lock:
         automation_running = bool(state.CTRL.automation_thread is not None or state.CTRL.starting)
     if turning_on and not start_intent and automation_running:
-        return {"ok": False, "error": "先停止自动化再开启守护。"}
+        return {"ok": False, "error": "先停止 AI 实测再开启守护。"}
 
     if (turning_on or start_intent) and not automation_running:
         set_arm_pending(True)
@@ -1295,14 +1295,14 @@ def api_resident(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             delay = float(updated.get("start_delay_seconds") or 0.0)
             if start_intent:
                 message = (
-                    "守护已开启：当前对局由守护监督，本局结束后会自动重开；点「暂停守护」可随时停手。"
+                    "守护已开启：当前对局由守护监督，本局结束后将衔接重开；点「暂停守护」可随时停手。"
                     if automation_running
-                    else f"守护已开启：{delay:.0f}s 后自动按「{updated['mode']} · 卡组 {updated['deck_index'] or '未指定'}」进入对战并开始。"
+                    else f"守护已开启：{delay:.0f}s 后按「{updated['mode']} · 卡组 {updated['deck_index'] or '未指定'}」进入对战并开始 AI 实测。"
                 )
             elif turning_on:
-                message = f"守护已开启（{updated['mode']}，{delay:.0f}s 后自动装配）；停止自动化即暂停。"
+                message = f"守护已开启（{updated['mode']}，{delay:.0f}s 后装配）；停止 AI 实测即暂停。"
             else:
-                message = "守护已恢复（倒计时后自动接管）。"
+                message = "守护已恢复（倒计时后继续监督）。"
         else:
             cur_st = str((resident_state() or {}).get("state") or "")
             message = "设置已保存（常驻仍暂停）。" if cur_st in ("paused", "paused_exhausted", "error") else "守护设置已保存。"

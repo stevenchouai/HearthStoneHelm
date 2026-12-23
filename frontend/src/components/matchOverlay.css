@@ -128,6 +128,7 @@ html[data-overlay], html[data-overlay] body, html[data-overlay] #root {
   left: 8px;
   width: clamp(212px, 16%, 244px);
   max-height: calc(100vh - 16px);
+  box-sizing: border-box;
   overflow: hidden;
   pointer-events: none;
 }

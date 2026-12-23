@@ -157,6 +157,9 @@ export interface StatusSnapshot {
   advising?: boolean;
   match?: {
     id: string;
+    arena?: boolean;
+    combat_strategy?: string;
+    stop_after_game?: boolean;
     standby?: boolean;
     fsm_state?: string;
     state_label?: string;
@@ -292,6 +295,9 @@ export interface ArenaBriefStatus {
   running: boolean;
   starting?: boolean;
   advising_only?: boolean;
+  auto_battle?: boolean;
+  combat_strategy?: string;
+  stop_after_game?: boolean;
   stage: string;
   stage_label: string;
   stage_note?: string;
@@ -300,6 +306,8 @@ export interface ArenaBriefStatus {
   hero_class: string;
   hero_class_zh: string;
   drafted_count: number;
+  arena_wins?: number;
+  arena_losses?: number;
   matches_played: number;
   matches_won: number;
   last_error?: string | null;

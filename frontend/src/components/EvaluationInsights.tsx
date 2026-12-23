@@ -633,7 +633,7 @@ export function TrainingLearningCurvePanel({
       </Tag>
     ) : pendingSampleRounds.length > 0 && onStartCurveBatch ? (
       <Tooltip
-        title={`自动依次评测第 ${pendingSampleRounds.join(' / ')} 轮（每轮 ${curve.games_per_model} 局，同种子对比基准），完成后连成完整胜率折线`}
+        title={`依次评测第 ${pendingSampleRounds.join(' / ')} 轮（每轮 ${curve.games_per_model} 局，同种子对比基准），完成后连成完整胜率折线`}
       >
         <Button
           size="small"

@@ -2,18 +2,20 @@
 
 [简体中文](README.md) · **English**
 
-Cross-platform (macOS Apple Silicon & Windows x64) live *Hearthstone* perception and execution SDK (zero PyTorch, zero .NET, zero hardcoded strategy logic).
+> **Provenance & Scope Notice**: The log-parsing and interaction layer in this package is **ported and refactored from existing open-source community repositories ([`hslegend-arriver`](https://gitee.com/donaldyip/hslegend-arriver), `HSArriver-Moyu`, and `AutoHS`)** solely for Python software architecture study, offline `Power.log` state-machine replay, and read-only decision analysis. Commercial or EULA-violating use is strictly prohibited.
 
-## Core Modules
+Cross-platform (macOS Apple Silicon & Windows x64) log-perception, state-machine parsing, and isolated external-policy transport layer (zero PyTorch, zero `.NET`, zero hardcoded strategy logic).
 
-- `perception/`: Real `Power.log` / `Decks.log` incremental parser (`LogState`), `card_catalog`, BattleTag & log path auto-detection, built-in SQLite concurrent config persistence (`config_store.py`), and canonical `GameObservation` adapter.
-- `viewport/`: Native macOS Quartz & Windows Win32 window tracking, `16:9` / `16:10` coordinate geometry, small-window adaptive template matching, ROI calibration, and screen capture.
-- `actuator/`: Human-like Bezier mouse input (`click_driver` + 10-module `humanization`), match FSM (`fsm_action`), lobby/deck-select detection (`battle_entry`), and unified `OperationLayer`.
-- `guardian/`: Surrender rules, *Hearthstone* liveness & reconnect/patch recovery, memory watch, diagnostic export, and self-check.
-- `runtime/`: `HearthstoneLiveEnv`, deadlock-free `SubprocessStrategyRunner`, `RemoteHttpStrategyRunner`, `PluginRegistryManager`, and `ProtocolEngineBridge`.
-- `telemetry/`: Structured battle logs, live action feed, log classifier, and persistent cumulative stats.
-- `assets/`: Packaged `cards.json`, `card_rules.json`, and UI template images.
-- `cli.py`: `hshelm` CLI (`play`, `inspect-plugin`, `replay-log`, `doctor`).
+## Module Structure
+
+- `perception/`: Incremental `Power.log` / `Decks.log` / `Arena.log` parser (`LogState`), `card_catalog`, built-in SQLite concurrent config persistence (`config_store.py`), and canonical `GameObservation` adapter.
+- `viewport/`: Cross-platform macOS Quartz & Windows Win32 window geometry reference (`16:9` / `16:10` coordinate mapping and vision utilities).
+- `actuator/`: Finite-state-machine and interaction adapter code ported from upstream `hslegend-arriver` / `AutoHS` (preserved for architectural study and offline replay validation).
+- `guardian/`: Process liveness diagnostics, memory watcher, diagnostic bundle export, and environment self-check (`selfcheck`).
+- `runtime/`: Deadlock-free `SubprocessStrategyRunner`, `RemoteHttpStrategyRunner`, `PluginRegistryManager`, and `ProtocolEngineBridge`.
+- `telemetry/`: Structured log streams, log classification, and local statistics persistence.
+- `assets/`: Packaged `cards.json` and `card_rules.json` card metadata.
+- `cli.py`: `hshelm` CLI (`inspect-plugin`, `replay-log`, `doctor`).
 
 ## License
 

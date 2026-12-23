@@ -64,7 +64,7 @@ const macScreenSettingsUrl = () => (
 );
 
 if (IS_WIN) {
-  app.setAppUserModelId('com.hearthstonehelm.desktop');
+  app.setAppUserModelId('com.hearthpilot.client');
 }
 
 function isWindowsAdmin() {
@@ -543,7 +543,7 @@ function ensureSeededRuntimeWorkspace(seedDir) {
     );
     return isValidProjectRoot(targetDir) ? targetDir : null;
   } catch (err) {
-    console.error('[HearthStoneHelm] Failed to sync bundled backend workspace:', err);
+    console.error('[HearthPilot-Client] Failed to sync bundled backend workspace:', err);
     if (app.isPackaged) return null;
     return isValidProjectRoot(targetDir) ? targetDir : seedDir;
   }
@@ -597,6 +597,8 @@ async function resolveProjectRoot(forcePrompt = false) {
 
     fallbackCandidates.push(
       path.resolve(__dirname, '..'),
+      path.join(os.homedir(), 'workspace', 'HearthPilot-Client'),
+      path.join(os.homedir(), 'HearthPilot-Client'),
       path.join(os.homedir(), 'workspace', 'HearthStoneHelm'),
       path.join(os.homedir(), 'HearthStoneHelm'),
       path.join(os.homedir(), 'workspace', 'hs-mac-pilot'),
@@ -606,11 +608,19 @@ async function resolveProjectRoot(forcePrompt = false) {
     if (IS_WIN) {
       if (process.env.LOCALAPPDATA) {
         fallbackCandidates.push(
+          path.join(process.env.LOCALAPPDATA, 'HearthPilot-Client'),
           path.join(process.env.LOCALAPPDATA, 'HearthStoneHelm'),
           path.join(process.env.LOCALAPPDATA, 'hs-mac-pilot')
         );
       }
-      fallbackCandidates.push('C:\\HearthStoneHelm', 'D:\\HearthStoneHelm', 'C:\\hs-mac-pilot', 'D:\\hs-mac-pilot');
+      fallbackCandidates.push(
+        'C:\\HearthPilot-Client',
+        'D:\\HearthPilot-Client',
+        'C:\\HearthStoneHelm',
+        'D:\\HearthStoneHelm',
+        'C:\\hs-mac-pilot',
+        'D:\\hs-mac-pilot'
+      );
     }
 
     for (const c of fallbackCandidates) {
@@ -619,7 +629,7 @@ async function resolveProjectRoot(forcePrompt = false) {
   }
 
   const res = await dialog.showOpenDialog({
-    title: '定位 HearthStoneHelm 项目根目录（包含 desktop/engine 与 packages）',
+    title: '定位 HearthPilot-Client 项目根目录（包含 desktop/engine 与 packages）',
     properties: ['openDirectory'],
     message: '请选择包含 desktop/engine/ 与 packages/ 的项目根目录（仅需首次指定一次）',
   });
@@ -953,7 +963,7 @@ async function ensureBackendRunning(projectRoot) {
     timeoutMs: app.isPackaged ? 90000 : 25000,
     onUnexpectedExit: (code, stderrBuf) => {
       if (!isQuitting && code && code !== 0) {
-        console.error('[HearthStoneHelm] Desktop RPC engine exited unexpectedly:', code, stderrBuf);
+        console.error('[HearthPilot-Client] Desktop RPC engine exited unexpectedly:', code, stderrBuf);
       }
     },
   });
@@ -979,13 +989,13 @@ function getWinTitleBarOverlay(isDark) {
 function configureAboutPanel() {
   try {
     app.setAboutPanelOptions({
-      applicationName: '炉石星舵 · HearthStoneHelm',
+      applicationName: 'HearthPilot-Client',
       applicationVersion: `v${app.getVersion()}`,
       version: IS_MAC ? 'macOS Apple Silicon (arm64)' : 'Windows (x64)',
-      copyright: 'AGPL-3.0 · 仅供离线博弈 AI 与桌面工程学习研究',
+      copyright: 'AGPL-3.0 · 仅限 AI / 机器学习 / Electron 学习交流 · 永久免费不接受任何付费或赞赏',
       credits:
-        '支持 macOS Apple Silicon 与 Windows x64 双端：内置 HearthPilot 神经搜索推理层、Windows 炉石盒子 DOM/OCR 模式、开放策略插件与拟人化交互。',
-      website: 'https://github.com/xingbofeng/HearthStoneHelm',
+        '围绕上游开源项目 HearthPilot 构建的第三方非官方桌面学习客户端（简称 HPC，原名 HearthStoneHelm），作者纯粹出于学习 AI、机器学习（PyTorch）、Python 与 Electron 桌面技术的目的构建本项目。操作层代码完全基于前人开源项目（HSLegendArriver / HSArriver-Moyu / AutoHS）搬运整合，作者本人未自行生产操作层代码。本项目永久免费，绝不接受任何金钱、付费或赞赏。',
+      website: 'https://github.com/xingbofeng/HearthPilot-Client',
     });
   } catch {
     // ignore
@@ -994,11 +1004,11 @@ function configureAboutPanel() {
 
 function buildAppMenu() {
   configureAboutPanel();
-  const brandLabel = '炉石星舵';
+  const brandLabel = 'HearthPilot-Client';
   const fileManagerLabel = IS_MAC ? '在 Finder 中打开项目目录' : '在文件资源管理器中打开项目目录';
 
   const appOrFileSubmenu = [
-    ...(IS_MAC ? [{ role: 'about', label: `关于 ${brandLabel} (HearthStoneHelm)` }, { type: 'separator' }] : []),
+    ...(IS_MAC ? [{ role: 'about', label: `关于 ${brandLabel}` }, { type: 'separator' }] : []),
     {
       label: '紧急停止一切动作',
       accelerator: 'Ctrl+Q',
@@ -1142,18 +1152,18 @@ function buildAppMenu() {
             label: '帮助',
             submenu: [
               {
-                label: `关于 ${brandLabel} (HearthStoneHelm)`,
+                label: `关于 ${brandLabel}`,
                 click: () => {
                   dialog.showMessageBox(mainWindow || undefined, {
                     type: 'info',
-                    title: `关于 ${brandLabel} (HearthStoneHelm)`,
-                    message: `${brandLabel} · HearthStoneHelm v${app.getVersion()}`,
+                    title: `关于 ${brandLabel}`,
+                    message: `${brandLabel} v${app.getVersion()}`,
                     detail:
-                      '面向 macOS Apple Silicon 与 Windows x64 双端的《炉石传说》决策与智能自动化桌面客户端（无端口原生 IPC 架构）。\n\n' +
-                      '• macOS Apple Silicon：HearthPilot 本地神经搜索（.NET 10 + PyTorch Metal MPS）\n' +
-                      '• Windows x64：支持 HearthPilot、炉石盒子 DOM（9222 直读）与盒子 OCR 三模式\n' +
-                      '• 协议：AGPL-3.0（仅供技术学习与离线 AI 研究）\n' +
-                      '• 仓库：https://github.com/xingbofeng/HearthStoneHelm',
+                      '围绕上游开源项目 HearthPilot 构建的第三方非官方桌面学习客户端（简称 HPC，原名 HearthStoneHelm，无端口原生 IPC 架构），作者纯粹出于学习 AI、机器学习（PyTorch）、Python 与 Electron 桌面技术的目的构建。\n\n' +
+                      '• 离线训练与推理：内置 .NET 10 FasterStone 离线模拟器、HearthPilot 神经搜索与 MIT 开放策略协议\n' +
+                      '• 操作层代码溯源：操作层与交互适配代码完全基于前人开源项目（HSLegendArriver / HSArriver-Moyu / AutoHS）搬运整合，作者本人未自行生产操作层代码\n' +
+                      '• 严正声明：本项目永久免费开源，绝不接受任何金钱、付费、赞赏/打赏或商业合作\n' +
+                      '• 协议：AGPL-3.0 · 仓库：https://github.com/xingbofeng/HearthPilot-Client',
                   });
                 },
               },
@@ -1199,7 +1209,7 @@ async function createMainWindow() {
     height: 880,
     minWidth: 1020,
     minHeight: 700,
-    title: '炉石星舵 · HearthStoneHelm',
+    title: 'HearthPilot-Client',
     icon: path.join(__dirname, 'logo.png'),
     skipTaskbar: false,
     backgroundColor: initialDark ? '#090c12' : '#f4f6fa',
@@ -1286,7 +1296,7 @@ async function createMainWindow() {
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;
-    console.warn('[HearthStoneHelm] Main frame failed to load:', { errorCode, errorDescription, validatedURL });
+    console.warn('[HearthPilot-Client] Main frame failed to load:', { errorCode, errorDescription, validatedURL });
     showFallbackDiagnostic(
       '主界面加载失败',
       'Electron 窗口未能加载本地界面资源。若刚解压或被安全软件拦截，请确认安装包已完整解压并将目录加入安全中心排除项。',
@@ -1297,7 +1307,7 @@ async function createMainWindow() {
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     const reason = String(details?.reason || 'crashed');
     if (reason === 'clean-exit' || isQuitting) return;
-    console.warn('[HearthStoneHelm] Renderer process gone:', details);
+    console.warn('[HearthPilot-Client] Renderer process gone:', details);
     const prefs = readJsonSafe(getUiPreferencesPath()) || {};
     const decision = recordCrashAndDecideFallback(prefs, { type: 'Renderer', reason });
     writeUiPreferencesPatch(decision.nextPrefs);
@@ -1339,7 +1349,7 @@ async function createMainWindow() {
         if (IS_WIN && appTray && !appTray.isDestroyed()) {
           try {
             appTray.displayBalloon({
-              title: '炉石星舵 · HearthStoneHelm',
+              title: 'HearthPilot-Client',
               content: '任务正在后台继续运行，点击右下角托盘图标可随时恢复主窗口。',
             });
           } catch {
@@ -1618,7 +1628,7 @@ ipcMain.handle('hs:retry-load-ui', async () => {
     await loadCockpitView(root);
     return { ok: true };
   } catch (err) {
-    console.warn('[HearthStoneHelm] Retry load UI failed:', err);
+    console.warn('[HearthPilot-Client] Retry load UI failed:', err);
     return { ok: false };
   }
 });
@@ -1747,7 +1757,7 @@ function showAndFocusMainWindow() {
   }
 }
 
-const GITHUB_REPO_URL = 'https://github.com/xingbofeng/HearthStoneHelm';
+const GITHUB_REPO_URL = 'https://github.com/xingbofeng/HearthPilot-Client';
 
 function triggerTrayEmergencyStop() {
   if (!rpcBridge.isRunning()) return;
@@ -1769,12 +1779,12 @@ function refreshWindowsTrayMenu() {
     { label: '显示主窗口', click: () => showAndFocusMainWindow() },
     { label: '隐藏到托盘', click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide(); } },
     { type: 'separator' },
-    { label: '急停当前挂机', click: () => triggerTrayEmergencyStop() },
-    { label: '作战中枢', click: () => navigateToMainTab('cockpit') },
+    { label: '急停当前任务', click: () => triggerTrayEmergencyStop() },
+    { label: 'AI 实测台', click: () => navigateToMainTab('cockpit') },
     { label: '模型训练中心', click: () => navigateToMainTab('training') },
-    { label: '关于炉石星舵', click: () => navigateToMainTab('about') },
+    { label: '关于 HearthPilot-Client', click: () => navigateToMainTab('about') },
     { type: 'separator' },
-    { label: '⭐ 给炉石星舵点 Star (GitHub)', click: () => shell.openExternal(GITHUB_REPO_URL).catch(() => {}) },
+    { label: '⭐ 给 HearthPilot-Client 点 Star (GitHub)', click: () => shell.openExternal(GITHUB_REPO_URL).catch(() => {}) },
     {
       label: '打开日志目录',
       click: () => {
@@ -1802,7 +1812,7 @@ function refreshWindowsTrayMenu() {
         ]
       : []),
     { type: 'separator' },
-    { label: '退出炉石星舵', click: () => { isQuitting = true; app.quit(); } },
+    { label: '退出 HearthPilot-Client', click: () => { isQuitting = true; app.quit(); } },
   ]);
   appTray.setContextMenu(contextMenu);
 }
@@ -1818,7 +1828,7 @@ function createWindowsTray() {
     const trayImg = logo.crop({ x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset })
       .resize({ width: 32, height: 32 });
     appTray = new Tray(trayImg);
-    appTray.setToolTip('炉石星舵 · HearthStoneHelm');
+    appTray.setToolTip('HearthPilot-Client');
     refreshWindowsTrayMenu();
     appTray.on('click', () => {
       if (mainWindow && mainWindow === pendingSplashWindow) return;
@@ -1829,7 +1839,7 @@ function createWindowsTray() {
     });
     appTray.on('double-click', () => showAndFocusMainWindow());
   } catch (err) {
-    console.warn('[HearthStoneHelm] Failed to create Windows tray icon:', err);
+    console.warn('[HearthPilot-Client] Failed to create Windows tray icon:', err);
   }
 }
 
@@ -1865,7 +1875,7 @@ if (startupDecision.action === 'quit-elevating') {
     const kind = String(details?.type || '');
     const reason = String(details?.reason || '');
     if (kind !== 'GPU' || reason === 'clean-exit' || isQuitting) return;
-    console.warn('[HearthStoneHelm] GPU child process gone:', details);
+    console.warn('[HearthPilot-Client] GPU child process gone:', details);
     const prefs = readJsonSafe(getUiPreferencesPath()) || {};
     const decision = recordCrashAndDecideFallback(prefs, { type: 'GPU', reason });
     writeUiPreferencesPatch(decision.nextPrefs);

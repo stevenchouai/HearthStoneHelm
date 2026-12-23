@@ -85,7 +85,7 @@ function buildFallbackDiagnosticHtml({
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>炉石星舵 · 界面恢复诊断</title>
+  <title>HearthPilot-Client · 界面恢复诊断</title>
   <style>
     * { box-sizing: border-box; }
     body {

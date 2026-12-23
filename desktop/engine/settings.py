@@ -76,7 +76,7 @@ def api_save_delays(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     hot = state.hot_requested(body)
     with state.CTRL.lock:
         if state.CTRL.automation_thread is not None and not hot:
-            return {"ok": False, "error": "自动化运行中，请先停止后再修改延时配置。"}
+            return {"ok": False, "error": "AI 实测运行中，请先停止后再修改延时配置。"}
         with cfg_mod._UI_CONFIG_LOCK:
             cfg = state.load_config()
             delays = {
@@ -131,7 +131,7 @@ def api_save_config(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         warnings.append("日志目录不存在，请确认路径正确（通常为炉石安装目录下的 Logs 文件夹）。")
     with state.CTRL.lock:
         if state.CTRL.automation_thread is not None and not state.hot_requested(body):
-            return {"ok": False, "error": "自动化运行中，请先停止后再修改配置。"}
+            return {"ok": False, "error": "AI 实测运行中，请先停止后再修改配置。"}
         with cfg_mod._UI_CONFIG_LOCK:
             cfg = state.load_config()
             cfg["name"] = name
@@ -176,7 +176,7 @@ def api_save_concede(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     body = body or {}
     with state.CTRL.lock:
         if state.CTRL.automation_thread is not None and not state.hot_requested(body):
-            return {"ok": False, "error": "自动化运行中，请先停止后再修改自动投降配置。"}
+            return {"ok": False, "error": "AI 实测运行中，请先停止后再修改低胜率早停配置。"}
         with cfg_mod._UI_CONFIG_LOCK:
             cfg = state.load_config()
             ac = dict(cfg.get("auto_concede") or cfg_mod.DEFAULT_AUTO_CONCEDE)
@@ -195,10 +195,10 @@ def api_save_concede(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             ac["rounds"] = rounds
             cfg["auto_concede"] = ac
             state.save_config(cfg)
-    state.log("SYS", f"自动投降配置已保存：{'开启' if ac['enabled'] else '关闭'}，阈值 {threshold:.0f}%，连续 {rounds} 回合。")
+    state.log("SYS", f"低胜率早停配置已保存：{'开启' if ac['enabled'] else '关闭'}，阈值 {threshold:.0f}%，连续 {rounds} 回合。")
     return {
         "ok": True,
-        "message": "自动投降配置已保存",
+        "message": "低胜率早停配置已保存",
         "concede": {"enabled": ac["enabled"], "threshold": threshold, "rounds": rounds},
     }
 
@@ -247,7 +247,7 @@ def api_save_surrender_rules(body: Optional[dict[str, Any]] = None) -> dict[str,
         return {
             "ok": False,
             "needs_confirm": True,
-            "error": "按这份配置，当前这一局会立刻投降。确认要保存吗？",
+            "error": "按这份配置，当前这一局将立即触发早停规则。确认要保存吗？",
             "hit": preview.get("hit"),
             "config": normalized["config"],
             "warnings": normalized["warnings"],
@@ -260,14 +260,14 @@ def api_save_surrender_rules(body: Optional[dict[str, Any]] = None) -> dict[str,
         state.save_config(cfg)
 
     enabled = bool(normalized["config"].get("enabled"))
-    state.log("SYS", f"卡组识别投降已保存：{'开启' if enabled else '关闭'}，{len(decks)} 套卡组。")
+    state.log("SYS", f"对手卡组识别早停规则已保存：{'开启' if enabled else '关闭'}，{len(decks)} 套卡组。")
     for item in corrected:
-        state.log("WARN", f"卡名已自动纠正：{item['from']} → {item['to']}")
+        state.log("WARN", f"卡名已纠正：{item['from']} → {item['to']}")
     for warning in normalized["warnings"]:
-        state.log("WARN", f"卡组识别投降：{warning}")
+        state.log("WARN", f"对手卡组识别早停规则：{warning}")
     return {
         "ok": True,
-        "message": "卡组识别投降已保存" + ("（已生效）" if enabled else ""),
+        "message": "对手卡组识别早停规则已保存" + ("（已生效）" if enabled else ""),
         "config": normalized["config"],
         "warnings": normalized["warnings"],
         "corrected": corrected,
@@ -278,7 +278,7 @@ def api_save_surrender_rules(body: Optional[dict[str, Any]] = None) -> dict[str,
 def surrender_state() -> dict[str, Any]:
     fsm = state.CTRL.fsm
     if fsm is None:
-        return {"decks": [], "message": "自动化未启动"}
+        return {"decks": [], "message": "AI 实测未启动"}
     try:
         return fsm.surrender_rule_state().get("state", {})
     except Exception as exc:
@@ -310,18 +310,18 @@ def api_save_rank_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     body = body or {}
     with state.CTRL.lock:
         if state.CTRL.automation_thread is not None and not state.hot_requested(body):
-            return {"ok": False, "error": "自动化运行中，请先停止后再修改段位目标。"}
+            return {"ok": False, "error": "AI 实测运行中，请先停止后再修改分段目标。"}
         with cfg_mod._UI_CONFIG_LOCK:
             cfg = state.load_config()
             rank = current_rank_stop()
             rank["enabled"] = bool(body.get("enabled", rank["enabled"]))
             action = str(body.get("action") or rank["action"]).strip()
             if action not in cfg_mod.RANK_STOP_ACTIONS:
-                return {"ok": False, "error": "处理方式只能选「达到后停止」或「控分（不超过该名次）」。"}
+                return {"ok": False, "error": "处理方式只能选「达到后停止」或「区间维持」。"}
             rank["action"] = action
             mode = str(body.get("mode") or rank["mode"]).strip()
             if mode not in ("legend", "legend_number"):
-                return {"ok": False, "error": "停止方式只能选「上传说」或「上到传说某个名次」。"}
+                return {"ok": False, "error": "停止方式只能选「传说分段」或「指定传说名次」。"}
             rank["mode"] = mode
             try:
                 number = int(body.get("legend_number", rank["legend_number"]))
@@ -333,13 +333,13 @@ def api_save_rank_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     if not rank["enabled"]:
         detail = "已关闭"
     elif rank["action"] == "keep":
-        detail = f"控分：名次优于第 {rank['legend_number']} 名时开局投降"
+        detail = f"区间维持：名次优于第 {rank['legend_number']} 名时早停"
     elif rank["mode"] == "legend":
-        detail = "上传说即停"
+        detail = "达到传说分段即停"
     else:
-        detail = f"上到传说第 {rank['legend_number']} 名或更好时停"
-    state.log("SYS", f"段位目标已保存：{detail}。")
-    return {"ok": True, "message": "段位目标已保存", "rank_stop": rank}
+        detail = f"达到传说第 {rank['legend_number']} 名或更好时停"
+    state.log("SYS", f"目标分段配置已保存：{detail}。")
+    return {"ok": True, "message": "目标分段配置已保存", "rank_stop": rank}
 
 
 def rank_stop_state() -> dict[str, Any]:
@@ -384,7 +384,7 @@ def api_save_human_like(body: Optional[dict[str, Any]] = None) -> dict[str, Any]
     body = body or {}
     with state.CTRL.lock:
         if state.CTRL.automation_thread is not None and not state.hot_requested(body):
-            return {"ok": False, "error": "自动化运行中，请先停止后再修改活人感配置。"}
+            return {"ok": False, "error": "AI 实测运行中，请先停止后再修改交互节拍配置。"}
         with cfg_mod._UI_CONFIG_LOCK:
             cfg = state.load_config()
             hl = current_human_like()
@@ -451,8 +451,8 @@ def api_save_human_like(body: Optional[dict[str, Any]] = None) -> dict[str, Any]
             hl.pop("hover_seconds", None)
             cfg["human_like"] = hl
             state.save_config(cfg)
-    state.log("SYS", f"活人感配置已保存：{'开启' if hl['enabled'] else '关闭'}（档位 {hl.get('preset', 'balanced')}）。")
-    return {"ok": True, "message": "活人感配置已保存", "human_like": hl}
+    state.log("SYS", f"交互节拍配置已保存：{'开启' if hl['enabled'] else '关闭'}（档位 {hl.get('preset', 'balanced')}）。")
+    return {"ok": True, "message": "交互节拍配置已保存", "human_like": hl}
 
 
 # ---------------------------------------------------------------- Strategy, Theme, Stats, HearthPilot
@@ -468,7 +468,7 @@ def api_save_strategy(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             state.CTRL.automation_thread is not None
             and (cfg_mod.uses_box_ai(key) != cfg_mod.uses_box_ai() or not state.hot_requested(body))
         ):
-            return {"ok": False, "error": "请停止挂机后再切换推荐来源。"}
+            return {"ok": False, "error": "请先停止 AI 实测后再切换策略来源。"}
         try:
             saved = cfg_mod.save_strategy_setting(key)
         except KeyError:
@@ -590,7 +590,7 @@ def api_save_hearthpilot(body: Optional[dict[str, Any]] = None) -> dict[str, Any
             if not (cand_root / "exp" / "autostone_advisor_bridge.py").is_file():
                 return {
                     "ok": False,
-                    "error": f"目录无效：未找到 exp/autostone_advisor_bridge.py（请选择 HearthPilot 或其魔改目录）",
+                    "error": f"目录无效：未找到 exp/autostone_advisor_bridge.py（请选择 HearthPilot 或其实验分支目录）",
                 }
             normalized_root = str(cand_root)
         else:
@@ -729,7 +729,7 @@ def api_custom_pilots_import_zip(body: Optional[dict[str, Any]] = None) -> tuple
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}, 400
     except Exception as exc:
-        return {"ok": False, "error": f"导入魔改引擎失败：{exc}"}, 500
+        return {"ok": False, "error": f"导入实验引擎失败：{exc}"}, 500
 
     engine = res["engine"]
     build_warning = str(res.get("build_warning") or "")
@@ -745,7 +745,7 @@ def api_custom_pilots_import_zip(body: Optional[dict[str, Any]] = None) -> tuple
 
     synced_deck_name = (activation_result or {}).get("synced_deck_name")
     synced_strategy = (activation_result or {}).get("synced_strategy")
-    msg = f"已导入魔改引擎「{engine['name']}」"
+    msg = f"已导入实验引擎「{engine['name']}」"
     if res.get("built"):
         msg += "并完成 Experiment.dll 编译"
     if activate and activation_result and activation_result.get("ok"):
@@ -787,7 +787,7 @@ def api_custom_pilots_clone_git(body: Optional[dict[str, Any]] = None) -> tuple[
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}, 400
     except Exception as exc:
-        return {"ok": False, "error": f"拉取魔改引擎失败：{exc}"}, 500
+        return {"ok": False, "error": f"拉取实验引擎失败：{exc}"}, 500
 
     engine = res["engine"]
     build_warning = str(res.get("build_warning") or "")
@@ -803,7 +803,7 @@ def api_custom_pilots_clone_git(body: Optional[dict[str, Any]] = None) -> tuple[
 
     synced_deck_name = (activation_result or {}).get("synced_deck_name")
     synced_strategy = (activation_result or {}).get("synced_strategy")
-    msg = f"已从 Git 拉取魔改引擎「{engine['name']}」"
+    msg = f"已从 Git 拉取实验引擎「{engine['name']}」"
     if res.get("built"):
         msg += "并完成 Experiment.dll 编译"
     if activate and activation_result and activation_result.get("ok"):
@@ -923,8 +923,21 @@ CALIBRATION_HINT = (
 )
 
 
+def _is_arena_box_active() -> bool:
+    fsm = sys.modules.get("hshelm_operator.actuator.fsm_action")
+    if fsm is None:
+        return False
+    fn = getattr(fsm, "effective_uses_box_ai", None)
+    if not callable(fn):
+        return False
+    try:
+        return bool(fn())
+    except Exception:
+        return False
+
+
 def cached_box_context_summary() -> dict[str, Any]:
-    if not cfg_mod.uses_box_ai() or not cfg_mod.box_dom_settings()["enabled"]:
+    if not (cfg_mod.uses_box_ai() or _is_arena_box_active()) or not cfg_mod.box_dom_settings()["enabled"]:
         return {"connected": False}
     try:
         from hshelm_strategies.hsbox.box_api.global_context import summarize_global_box_context
@@ -1001,8 +1014,15 @@ def api_launch_box(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
 def api_quit_box() -> dict[str, Any]:
     if sys.platform != "win32":
         return {"ok": False, "error": "退出炉石盒子仅支持 Windows。"}
+    from . import arena
+
     with state.CTRL.lock:
-        if state.CTRL.automation_thread is not None or state.CTRL.starting or state.CTRL.advisor is not None:
+        if (
+            arena.is_arena_busy()
+            or state.CTRL.automation_thread is not None
+            or state.CTRL.starting
+            or state.CTRL.advisor is not None
+        ):
             return {"ok": False, "error": "请先停止当前运行任务，再退出炉石盒子。"}
     from hshelm_strategies.hsbox.box_api.launcher import quit_box
 
@@ -1062,7 +1082,7 @@ def api_save_box_dom(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         return {"ok": False, "error": "盒子读取设置仅支持 Windows。"}
     with state.CTRL.lock:
         if state.CTRL.starting or state.CTRL.automation_thread is not None:
-            return {"ok": False, "error": "自动化运行中，请先停止后再修改非 OCR 模式（改完下一局生效）。"}
+            return {"ok": False, "error": "AI 实测运行中，请先停止后再修改读取模式（改完下一局生效）。"}
         current = cfg_mod.box_dom_settings()
         try:
             saved = cfg_mod.save_box_dom_setting(
@@ -1076,8 +1096,8 @@ def api_save_box_dom(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc) or "非 OCR 直读配置不合法。"}
     state_text = "开启" if saved["enabled"] else "关闭"
-    state.log("SYS", f"非 OCR 直读已{state_text}（端口 {saved['port']}）。")
-    return {"ok": True, "message": f"非 OCR 直读已{state_text}（端口 {saved['port']}，下一局生效）", "box_dom": saved}
+    state.log("SYS", f"非 OCR 直读通道已{state_text}。")
+    return {"ok": True, "message": f"非 OCR 直读通道已{state_text}（下一局生效）", "box_dom": saved}
 
 
 def api_regions() -> dict[str, Any]:

@@ -65,9 +65,9 @@ def api_advisor(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         if state.CTRL.advisor is not None:
             return {"ok": True, "message": "只读推荐已开启"}
         if arena.is_arena_busy():
-            return {"ok": False, "error": "请先停止竞技场挂机或选牌助手，再打开天梯只读推荐。"}
+            return {"ok": False, "error": "请先停止竞技场实测或选牌助手，再打开天梯只读推理参考。"}
         if state.CTRL.automation_thread is not None or state.CTRL.starting:
-            return {"ok": False, "error": "请先停止挂机，再打开推荐。"}
+            return {"ok": False, "error": "请先停止 AI 实测，再打开只读推理参考。"}
         if (
             state.CTRL.schedule.get("start")
             or state.ENTER_STATE["running"]
@@ -75,7 +75,7 @@ def api_advisor(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             or resident.busy_reason()
             or resident.will_act()
         ):
-            return {"ok": False, "error": "请先停止自动任务或取消定时计划，再打开推荐。"}
+            return {"ok": False, "error": "请先停止运行中任务或取消定时评测计划，再打开只读推理参考。"}
         cfg = state.load_config()
         root = str(cfg.get("log_root") or "").strip()
         if not root or not Path(root).is_dir():
@@ -121,7 +121,7 @@ def start_automation(reset_stats: bool = True) -> tuple[bool, str]:
         if arena.is_arena_busy():
             return False, "竞技场任务正在运行中。"
         if state.CTRL.starting or state.CTRL.automation_thread is not None:
-            return False, "天梯自动化已启动。"
+            return False, "天梯 AI 实测已启动。"
         state.CTRL.starting = True
     try:
         return _start_reserved_automation(reset_stats)
@@ -134,9 +134,14 @@ def _start_reserved_automation(reset_stats: bool) -> tuple[bool, str]:
     if state.CTRL.advisor is not None:
         return False, state.CLOSE_ADVISOR_ERROR
     if cfg_mod.uses_box_ai():
-        from hshelm_strategies.hsbox.box_api.health import box_health, box_health_error
+        from hshelm_strategies.hsbox.box_api.health import box_queue_gate_error
 
-        error = box_health_error(box_health(force=True))
+        error = box_queue_gate_error(
+            force=True,
+            missing_grace_sec=0.0,
+            hung_grace_sec=0.0,
+            cdp_grace_sec=3.0,
+        )
         if error:
             return False, error
     elif sys.platform == "win32":
@@ -159,7 +164,7 @@ def _start_reserved_automation(reset_stats: bool) -> tuple[bool, str]:
         state.CTRL.fsm = fsm
     except Exception as exc:
         hs_logging.log_exception("控制台未捕获异常", emit_fn=state.log)
-        return False, f"自动化组件加载失败：{exc}"
+        return False, f"AI 实测组件加载失败：{exc}"
     fsm.quitting_flag = False
     fsm.stop_after_current_game = False
     fsm.FSM_state = ""
@@ -171,7 +176,7 @@ def _start_reserved_automation(reset_stats: bool) -> tuple[bool, str]:
         fsm.init()
     except Exception as exc:
         hs_logging.log_exception("控制台未捕获异常", emit_fn=state.log)
-        return False, f"自动化初始化失败：{exc}"
+        return False, f"AI 实测初始化失败：{exc}"
     state.CTRL.last_error = None
     state.CTRL.last_summary = None
     state.CTRL.stopped_by = None
@@ -179,13 +184,13 @@ def _start_reserved_automation(reset_stats: bool) -> tuple[bool, str]:
     state.CTRL.prepared = True
     if reset_stats:
         state.begin_battle_session()
-        state.log("SYS", f"自动化启动：用户 {name}，日志目录 {log_root}（战绩从 0 开始）")
+        state.log("SYS", f"AI 实测启动：用户 {name}，日志目录 {log_root}（统计从 0 开始）")
     else:
         if not battle_record.session_stamp():
             state.begin_battle_session()
         state.log(
             "SYS",
-            f"自动化恢复：用户 {name}，日志目录 {log_root}（战绩继续累计：已完成 {int(getattr(fsm, 'game_count', 0) or 0)} 场）",
+            f"AI 实测恢复：用户 {name}，日志目录 {log_root}（统计继续累计：已完成 {int(getattr(fsm, 'game_count', 0) or 0)} 场）",
         )
     if name and "#" not in name:
         state.log("WARN", "用户 ID 未包含 #编号，可能无法识别己方玩家，建议填写完整战网昵称。")
@@ -195,7 +200,7 @@ def _start_reserved_automation(reset_stats: bool) -> tuple[bool, str]:
     state.CTRL.run_id += 1
     state.CTRL.automation_thread = t
     t.start()
-    return True, "自动化已启动"
+    return True, "AI 实测已启动"
 
 
 def _automation_worker(fsm) -> None:
@@ -217,11 +222,11 @@ def _automation_worker(fsm) -> None:
     except Exception:
         tb = traceback.format_exc()
         hs_logging.log_exception("控制台未捕获异常", emit_fn=state.log)
-        state.log("ERROR", "自动化线程异常退出，堆栈如下：")
+        state.log("ERROR", "AI 实测线程异常退出，堆栈如下：")
         for line in tb.rstrip().splitlines():
             state.log("ERROR", "  " + line)
         with state.CTRL.lock:
-            state.CTRL.last_error = "自动化运行异常：请查看页面「实时日志」中的 ERROR 详情。"
+            state.CTRL.last_error = "AI 实测运行异常：请查看页面「实时日志」中的 ERROR 详情。"
     finally:
         box_reason = getattr(fsm, "box_stop_reason", "")
         box_recover_scheduled = False
@@ -267,11 +272,11 @@ def _automation_worker(fsm) -> None:
         if summary["games"]:
             state.log(
                 "SYS",
-                f"自动化结束：共完成 {summary['games']} 场对战，赢 {summary['wins']} 场"
-                f"{'，自动认输 ' + str(summary['concedes']) + ' 场' if summary['concedes'] else ''}。",
+                f"AI 实测结束：共完成 {summary['games']} 场对局，胜 {summary['wins']} 场"
+                f"{'，早停结束 ' + str(summary['concedes']) + ' 场' if summary['concedes'] else ''}。",
             )
         else:
-            state.log("SYS", "自动化结束。")
+            state.log("SYS", "AI 实测结束。")
         if box_recover_scheduled:
             resident.recover_box_async(box_reason)
         state.flush_battle_blocks()
@@ -298,18 +303,18 @@ def api_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     keep_schedule = bool(body.get("keep_schedule"))
     with state.CTRL.lock:
         if arena.is_arena_busy():
-            return {"ok": False, "error": "请先停止竞技场挂机或选牌助手，再启动天梯挂机。"}
+            return {"ok": False, "error": "请先停止竞技场实测或选牌助手，再启动天梯 AI 实测。"}
         if state.CTRL.advisor is not None:
             return {"ok": False, "error": state.CLOSE_ADVISOR_ERROR}
         if state.CTRL.automation_thread is not None:
-            return {"ok": False, "error": "自动化已经在运行中。"}
+            return {"ok": False, "error": "AI 实测已经在运行中。"}
         if state.CTRL.starting:
-            return {"ok": False, "error": "自动化正在启动中，请稍候……"}
+            return {"ok": False, "error": "AI 实测正在启动中，请稍候……"}
         cfg = state.load_config()
         name = (cfg.get("name") or "").strip()
         log_root = (cfg.get("log_root") or "").strip()
         if not name:
-            return {"ok": False, "error": "请先在作战中枢填写并保存战网昵称。"}
+            return {"ok": False, "error": "请先在 AI 实测台填写并保存战网昵称。"}
         if not log_root:
             return {"ok": False, "error": "请先填写炉石日志目录。"}
         if not os.path.isdir(log_root):
@@ -329,13 +334,13 @@ def api_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
                 return {
                     "ok": False,
                     "need_elevation": True,
-                    "error": "检测到《炉石传说》正以管理员身份运行，标准权限无法向其发送鼠标点击（Windows UIPI 限制）。请点击「以管理员身份授权并重启」后再启动挂机。",
+                    "error": "检测到《炉石传说》正以管理员身份运行，标准权限无法向其传递交互事件（Windows UIPI 限制）。请点击「以管理员身份授权并重启」后再启动 AI 实测。",
                 }
             if cfg_mod.uses_box_ai() or box_elev is True:
                 return {
                     "ok": False,
                     "need_elevation": True,
-                    "error": "网易炉石盒子（HSAng.exe）以管理员权限运行，其悬浮层可能触发 Windows UIPI 拦截标准权限鼠标点击。请点击「以管理员身份授权并重启」后再使用盒子模式挂机。",
+                    "error": "网易炉石盒子（HSAng.exe）以管理员权限运行，其悬浮层可能触发 Windows UIPI 拦截标准权限交互事件。请点击「以管理员身份授权并重启」后再使用盒子模式实测。",
                 }
         if not keep_schedule:
             state.CTRL.schedule = {"start": None, "end": None}
@@ -355,9 +360,9 @@ def api_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         raise
     state.ensure_macos_awake()
     if keep_score:
-        state.log("SYS", "收到恢复请求，正在续跑自动化（战绩继续累计，不清零）……")
+        state.log("SYS", "收到恢复请求，正在续跑 AI 实测（统计继续累计，不清零）……")
     else:
-        state.log("SYS", "收到启动请求，正在初始化自动化组件（首次启动可能较慢，请稍候）……")
+        state.log("SYS", "收到启动请求，正在初始化 AI 实测组件（首次启动可能较慢，请稍候）……")
 
     def _boot() -> None:
         try:
@@ -379,8 +384,8 @@ def api_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             state.CTRL.starting = False
         raise
     if keep_score:
-        return {"ok": True, "message": "正在恢复自动化（战绩继续累计），请稍候……"}
-    return {"ok": True, "message": "正在启动自动化，请稍候……"}
+        return {"ok": True, "message": "正在恢复 AI 实测（统计继续累计），请稍候……"}
+    return {"ok": True, "message": "正在启动 AI 实测，请稍候……"}
 
 
 def api_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -391,7 +396,7 @@ def api_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     if mode == "cancel_after_game":
         with state.CTRL.lock:
             if state.CTRL.automation_thread is None:
-                return {"ok": False, "error": "当前没有正在运行的自动化。"}
+                return {"ok": False, "error": "当前没有正在运行的 AI 实测。"}
             fsm = state.CTRL.fsm
             if state.CTRL.phase == "stopping":
                 state.CTRL.phase = "playing"
@@ -403,12 +408,12 @@ def api_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             return {"ok": False, "error": f"取消本局后停止失败：{exc}"}
         if not internal:
             resident.clear_manual_stop("用户取消本局后停止")
-        state.log("SYS", "已取消：本局对战结束后停止，自动化将继续运行。")
-        return {"ok": True, "message": "已取消本局后停止，自动化将继续运行"}
+        state.log("SYS", "已取消：本局对局结束后停止，AI 实测将继续运行。")
+        return {"ok": True, "message": "已取消本局后停止，AI 实测将继续运行"}
 
     if not internal:
         resident.request_pause("user_stop")
-        resident.record_manual_stop("用户停止（本局结束后）" if mode == "after_game" else "用户停止自动化")
+        resident.record_manual_stop("用户停止（本局结束后）" if mode == "after_game" else "用户停止 AI 实测")
         if resident.is_arm_running():
             try:
                 _be = sys.modules.get("hshelm_operator.actuator.battle_entry")
@@ -419,7 +424,7 @@ def api_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     if mode == "after_game":
         with state.CTRL.lock:
             if state.CTRL.automation_thread is None:
-                return {"ok": False, "error": "当前没有正在运行的自动化。"}
+                return {"ok": False, "error": "当前没有正在运行的 AI 实测。"}
             fsm = state.CTRL.fsm
             state.CTRL.phase = "stopping"
             if not internal:
@@ -431,12 +436,12 @@ def api_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             fsm.request_stop_after_game()
         except Exception as exc:
             return {"ok": False, "error": f"发送停止请求失败：{exc}"}
-        state.log("WARN", "已请求：本局对战结束后停止。")
-        return {"ok": True, "message": "本局对战结束后将自动停止"}
+        state.log("WARN", "已请求：本局对局结束后停止。")
+        return {"ok": True, "message": "本局对局结束后将停止"}
 
     with state.CTRL.lock:
         if state.CTRL.automation_thread is None:
-            return {"ok": False, "error": "当前没有正在运行的自动化。"}
+            return {"ok": False, "error": "当前没有正在运行的 AI 实测。"}
         fsm = state.CTRL.fsm
         state.CTRL.phase = "idle"
         if not internal:
@@ -516,9 +521,9 @@ def api_cancel(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             except Exception:
                 pass
             fsm.request_immediate_stop()
-            cancelled.append("自动化（立即停）")
+            cancelled.append("AI 实测（立即停）")
         except Exception as exc:
-            notes.append(f"停自动化失败：{exc}")
+            notes.append(f"停止 AI 实测失败：{exc}")
 
     if not cancelled:
         message = "当前没有正在跑的动作，无需取消。"
@@ -632,7 +637,7 @@ def mode_click_inner(mode: str) -> dict[str, Any]:
     if state.CTRL.advisor is not None:
         return {"ok": False, "error": state.CLOSE_ADVISOR_ERROR}
     if state.CTRL.automation_thread is not None or state.CTRL.starting:
-        return {"ok": False, "error": "自动化已经在运行中；先 stop 再切模式。"}
+        return {"ok": False, "error": "AI 实测已经在运行中；请先停止再切换模式。"}
     with state.ENTER_LOCK:
         if state.ENTER_STATE["running"]:
             return {"ok": False, "error": "「进入对战」正在跑，等它结束再切模式。"}
@@ -656,14 +661,14 @@ def api_concede_now(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         return {"ok": False, "error": state.CLOSE_ADVISOR_ERROR}
     with state.ENTER_LOCK:
         if state.ENTER_STATE["running"]:
-            return {"ok": False, "error": "「进入对战」正在跑，等它结束再投降。"}
+            return {"ok": False, "error": "「进入对战」正在执行，请等结束后再操作。"}
     from hshelm_operator.actuator import click_driver
 
     with state.CTRL.lock:
         if arena.is_arena_busy():
             return {"ok": False, "error": "请先停止竞技场任务。"}
         if not _MANUAL_CONCEDE_LOCK.acquire(blocking=False):
-            return {"ok": False, "error": "上一次投降点击还没完成，请稍候。"}
+            return {"ok": False, "error": "上一次结束当局动作尚未完成，请稍候。"}
     try:
         with click_driver.hearthstone_action_session():
             click_driver.click_setting()
@@ -671,10 +676,10 @@ def api_concede_now(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             click_driver.click_concede()
         time.sleep(1.0)
     except Exception as exc:
-        return {"ok": False, "error": f"投降点击失败：{exc}"}
+        return {"ok": False, "error": f"结束当局执行失败：{exc}"}
     finally:
         _MANUAL_CONCEDE_LOCK.release()
-    message = "已发送投降（点齿轮 → 认输）；请目视确认对局是否结束"
+    message = "已发送提前结束当局指令；请目视确认对局是否结束"
     state.log("SYS", message)
     return {"ok": True, "message": message}
 
@@ -692,7 +697,7 @@ def api_enter_battle(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     if guard:
         return {"ok": False, "error": guard}
     if state.CTRL.automation_thread is not None or state.CTRL.starting:
-        return {"ok": False, "error": "自动化已经在运行中；它会自己进对战，不需要手动进。"}
+        return {"ok": False, "error": "AI 实测已经在运行中，无需手动引导进入对战。"}
     raw_index = body.get("deck_index")
     deck_index = None
     if raw_index not in ("", None):
@@ -770,7 +775,7 @@ def api_enter_battle(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     threading.Thread(target=_worker, name="hs-enter-battle", daemon=True).start()
     return {
         "ok": True,
-        "message": "正在引导进入传统对战（到达选择套牌页后自动停住，不会启动挂机）。",
+        "message": "正在引导进入传统对战（到达选择套牌页后停住，不会启动 AI 实测）。",
         "enter_battle": dict(state.ENTER_STATE),
     }
 
@@ -793,7 +798,7 @@ def restart_hearthstone_steps(should_abort=None) -> bool:
         state.log("ERROR", f"重启炉石已取消：{info['error']}")
         return False
 
-    state.log("SYS", "开始重启炉石：停止自动化 → 中止进程 → 清空日志目录 → 重新启动……")
+    state.log("SYS", "开始重启炉石：停止 AI 实测 → 中止进程 → 清空日志目录 → 重新启动……")
     with state.CTRL.lock:
         running = state.CTRL.automation_thread is not None
     if running:
@@ -807,9 +812,9 @@ def restart_hearthstone_steps(should_abort=None) -> bool:
                     break
             time.sleep(0.3)
         if not stopped:
-            state.log("ERROR", f"重启炉石已取消：自动化没有在 {AUTOMATION_STOP_TIMEOUT:.0f}s 内停下来。")
+            state.log("ERROR", f"重启炉石已取消：AI 实测没有在 {AUTOMATION_STOP_TIMEOUT:.0f}s 内停下来。")
             return False
-        state.log("SYS", "自动化已停止。")
+        state.log("SYS", "AI 实测已停止。")
 
     try:
         if state.CTRL.fsm is not None:
@@ -894,7 +899,7 @@ def _restart_hearthstone_worker() -> bool:
             return False
         ok = _restart_wait_main_menu()
         if ok and was_resident:
-            state.log("SYS", "手动重启炉石完成，已停在主界面待机（不会自动启动挂机，需挂机请手动点击「开始挂机」）。")
+            state.log("SYS", "手动重启炉石完成，已停在主界面待机（不会启动 AI 实测，如需实测请手动点击「开始 AI 实测」）。")
         return ok
     finally:
         with state.RESTART_LOCK:
@@ -940,7 +945,7 @@ def api_restart_hearthstone(body: Optional[dict[str, Any]] = None) -> dict[str, 
     threading.Thread(target=_worker, name="hs-restart-api", daemon=True).start()
     return {
         "ok": True,
-        "message": "已开始重启炉石（重启到达主界面后停住待机，不会自动启动挂机）。",
+        "message": "已开始重启炉石（重启到达主界面后停住待机，不会启动 AI 实测）。",
     }
 
 

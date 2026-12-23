@@ -669,7 +669,7 @@ def terminate_HS():
             import psutil
             for proc in psutil.process_iter(["name"]):
                 name = str(proc.info.get("name") or "").strip().lower()
-                if not name or "hearthstonehelm" in name or "hearthhelm" in name or "炉石星舵" in name:
+                if not name or "hearthpilot-client" in name or "hearthstonehelm" in name or "hearthhelm" in name or "炉石星舵" in name:
                     continue
                 if name.removesuffix(".exe").removesuffix(".app") in ("hearthstone", "炉石传说"):
                     try:

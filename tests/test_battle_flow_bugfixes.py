@@ -334,3 +334,157 @@ def test_bug07_turn_end_probe_throttles_identical_warnings():
         ocr_probes.player_turn_ready(fake_fsm, snap)
     # 12 polls with unchanged text -> only 1st and 10th logged!
     assert len(reports) == 2
+
+
+def test_box_dom_unsupported_banner_and_choice_fallback_for_assemble_discover_timeline():
+    """When HSBox shows '推荐打法暂未适配当前版本' or repeatedly fails while a GENERAL choice
+    (2x2 Assemble like BE_087 至暗深处, Discover 1-4, or Timeline) is open, automatically pick
+    a valid option instead of stalling the turn until rope."""
+    from hshelm_operator.core.adapters.legacy.actions import AssembleChoiceAction, DiscoverChoiceAction
+    from hshelm_operator.core.adapters.legacy.recommendation import RecommendationAdapter
+    from hshelm_strategies.hsbox.box_api.reader import BoxApiRecommendationReader, BoxDomSource
+    from hshelm_strategies.hsbox.ocr.stable_reader import OcrRejectedError
+
+    # 1) BoxDomSource + BoxApiRecommendationReader detects '推荐打法暂未适配当前版本' and skips OCR
+    class _UnsupportedDom(BoxDomSource):
+        def _page_list(self, now):
+            return [{"url": "https://hs-web-embed.lushi.163.com/client-jipaiqi/analysis"}]
+
+        def _evaluate_page(self, page, now):
+            return "对手记牌器 推荐打法 Beta 推荐打法暂未适配当前版本，请留意后续更新公告"
+
+    ocr_calls = {"n": 0}
+    fake_ocr = SimpleNamespace(
+        backend=SimpleNamespace(),
+        read=lambda *a, **kw: (ocr_calls.__setitem__("n", ocr_calls["n"] + 1), None)[1],
+        read_frame=lambda *a, **kw: (ocr_calls.__setitem__("n", ocr_calls["n"] + 1), None)[1],
+    )
+    reader = BoxApiRecommendationReader(
+        config={},
+        fallback=fake_ocr,
+        source=_UnsupportedDom(),
+        allow_ocr_fallback=True,
+        stable_interval_seconds=0.0,
+        stable_attempts=1,
+    )
+    raised = None
+    try:
+        reader.read(lambda: SimpleNamespace(exact_hash="h", frame_id="f"), lambda f: f)
+    except OcrRejectedError as exc:
+        raised = exc
+    assert raised is not None and "box_recommendation_unsupported" in str(raised)
+    assert ocr_calls["n"] == 0
+
+    # 2) Assemble choice fallback (BE_087 至暗深处 with paired cardIds TIME_100 / CS3_025)
+    now = [100.0]
+    rev = [10]
+    state = SimpleNamespace(
+        game_num_turns_in_play=7,
+        is_my_turn=True,
+        my_hand_cards=[],
+        my_minions=[],
+        my_locations=[],
+        oppo_minions=[],
+        oppo_locations=[],
+        my_hero=None,
+        oppo_hero=None,
+        hand_entry_count=0,
+        reset_count=0,
+        discover_choice_count=4,
+        discover_choice_pending=False,
+        general_choice_seq=4,
+        general_choice_source_card_id="BE_087",
+        general_choice_cards={0: "TIME_100", 1: "TIME_100", 2: "CS3_025", 3: "CS3_025"},
+        general_choice_entity_ids={0: "98", 1: "99", 2: "100", 3: "101"},
+        power_options={},
+    )
+
+    class _FailingReader:
+        def __init__(self, exc_code: str) -> None:
+            self.exc_code = exc_code
+
+        def read(self, frame_supplier, crop_fn):
+            raise OcrRejectedError(self.exc_code, (None,))
+
+        def read_frame(self, frame, crop_fn):
+            raise OcrRejectedError(self.exc_code, (None,))
+
+    class _ChoiceController:
+        def __init__(self) -> None:
+            self.executed = []
+
+        def execute(self, action, _st):
+            self.executed.append(action)
+            rev[0] += 1
+            state.discover_choice_count = None
+            state.general_choice_cards = {}
+            state.general_choice_entity_ids = {}
+            return SimpleNamespace(executed=True, recovery_needed=False, message="ok")
+
+    ctrl = _ChoiceController()
+    fail_reader = _FailingReader("box_recommendation_unsupported")
+    flow = RecommendationFlow(
+        capture=_DummyCapture(lambda: "h-asm"),
+        reader=fail_reader,
+        parser=_DummyParser(ActionKind.ASSEMBLE_CHOICE, 1),
+        state_supplier=lambda: (SimpleNamespace(**vars(state)), rev[0]),
+        adapter=RecommendationAdapter(),
+        validator=_DummyValidator(),
+        controller=ctrl,
+        sleep=lambda _s: None,
+        clock=lambda: now[0],
+        box_ai=True,
+        post_action_delay=0.0,
+    )
+    # 1st tick observes unsupported -> waits briefly; 2nd tick triggers AssembleChoiceAction(0)
+    r1 = flow.run_player_turn_step()
+    assert r1.status == FlowStepStatus.RETRY and len(ctrl.executed) == 0
+    now[0] += 0.5
+    r2 = flow.run_player_turn_step()
+    assert r2.status == FlowStepStatus.EXECUTED
+    assert len(ctrl.executed) == 1
+    assert isinstance(ctrl.executed[0], AssembleChoiceAction)
+    assert ctrl.executed[0].choice_index == 0
+    assert ctrl.executed[0].choice_entity_id == "98"
+
+    # 3) Normal 3-option Discover fallback after generic recommendation_not_stable >= 5s
+    fail_reader.exc_code = "recommendation_not_stable"
+    state.discover_choice_count = 3
+    state.general_choice_seq = 5
+    state.general_choice_source_card_id = "Core_UNG_072"
+    state.general_choice_cards = {0: "DEEP_027", 1: "CORE_CS2_179", 2: "CORE_LOOT_013"}
+    state.general_choice_entity_ids = {0: "81", 1: "84", 2: "85"}
+    r3 = flow.run_player_turn_step()
+    assert r3.status == FlowStepStatus.RETRY and len(ctrl.executed) == 1
+    now[0] += 5.5
+    r4 = flow.run_player_turn_step()
+    assert r4.status == FlowStepStatus.EXECUTED
+    assert len(ctrl.executed) == 2
+    assert isinstance(ctrl.executed[1], DiscoverChoiceAction)
+    assert ctrl.executed[1].choice_index == 0 and ctrl.executed[1].choice_count == 3
+
+    # 4) Timeline (TIME_000ta/TIME_000tb) always picks Keep (TIME_000ta)
+    fail_reader.exc_code = "box_recommendation_unsupported"
+    state.discover_choice_count = 2
+    state.general_choice_seq = 6
+    state.general_choice_source_card_id = "TIME_000"
+    state.general_choice_cards = {0: "TIME_000tb", 1: "TIME_000ta"}
+    state.general_choice_entity_ids = {0: "201", 1: "202"}
+    flow.run_player_turn_step()
+    now[0] += 2.0
+    r5 = flow.run_player_turn_step()
+    assert r5.status == FlowStepStatus.EXECUTED
+    assert isinstance(ctrl.executed[2], DiscoverChoiceAction)
+    assert ctrl.executed[2].timeline_card_id == "TIME_000ta"
+
+    # 5) Safety guard: never fires on hearthstone_not_foreground
+    fail_reader.exc_code = "hearthstone_not_foreground"
+    state.discover_choice_count = 3
+    state.general_choice_seq = 7
+    state.general_choice_cards = {0: "A", 1: "B", 2: "C"}
+    state.general_choice_entity_ids = {0: "301", 1: "302", 2: "303"}
+    flow.run_player_turn_step()
+    now[0] += 10.0
+    r6 = flow.run_player_turn_step()
+    assert r6.status == FlowStepStatus.RETRY and len(ctrl.executed) == 3
+

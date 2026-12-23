@@ -519,7 +519,7 @@ def test_rpc_server_arena_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
     }
     assert [opt["key"] for opt in data["draft_source_options"]] == ["hsreplay", "hsbox"]
     assert data["draft_source_options"][1]["disabled"] is True
-    assert any(opt["key"] == "rule:midrange" for opt in data["combat_strategy_options"])
+    assert [opt["key"] for opt in data["combat_strategy_options"]] == ["hsbox"]
 
     # Saving underground / auto_battle / hsbox on macOS must safely coerce to normal / False / hsreplay
     save_res, save_code = rpc_server.dispatch_request(
@@ -536,15 +536,18 @@ def test_rpc_server_arena_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
     assert save_res["config"]["arena_mode"] == "normal"
     assert save_res["config"]["draft_source"] == "hsreplay"
     assert save_res["config"]["auto_battle"] is False
-    assert save_res["config"]["combat_strategy"] == "rule:tempo"
+    assert save_res["config"]["combat_strategy"] == "hsbox"
 
     # Explicit start requests for disabled capabilities on macOS must be rejected cleanly
     assert not engine_arena.api_arena_start({"arena_mode": "underground"})["ok"]
     assert not engine_arena.api_arena_start({"draft_source": "hsbox"})["ok"]
     assert not engine_arena.api_arena_start({"advising_only": False, "auto_battle": True})["ok"]
 
-    # Windows enables HSBox draft source and auto_battle while still keeping Underground disabled
+    # Windows defaults to NetEase HSBox, exposes HSBox as the sole combat strategy, and disables auto_battle under HSReplay
     monkeypatch.setattr(engine_arena.sys, "platform", "win32")
+    default_win_cfg = engine_arena._sanitize_arena_config({})
+    assert default_win_cfg["draft_source"] == "hsbox"
+    assert default_win_cfg["combat_strategy"] == "hsbox"
     win_status, win_code = rpc_server.dispatch_request("GET", "/api/arena/status")
     assert win_code == 200 and win_status["ok"] is True
     assert win_status["capabilities"] == {
@@ -553,15 +556,30 @@ def test_rpc_server_arena_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
         "hsbox_draft_enabled": True,
     }
     assert win_status["draft_source_options"][1]["disabled"] is False
+    assert win_status["draft_source_options"][1]["label"] == "网易炉石盒子"
+    assert [opt["key"] for opt in win_status["combat_strategy_options"]] == ["hsbox"]
+
+    # HSReplay on Windows disables auto_battle both on save and on explicit start
+    hsr_save, hsr_code = rpc_server.dispatch_request(
+        "POST",
+        "/api/arena/config",
+        body={"draft_source": "hsreplay", "auto_battle": True},
+    )
+    assert hsr_code == 200 and hsr_save["ok"] is True
+    assert hsr_save["config"]["draft_source"] == "hsreplay"
+    assert hsr_save["config"]["auto_battle"] is False
+    assert not engine_arena.api_arena_start({"draft_source": "hsreplay", "auto_battle": True})["ok"]
+
     win_save, win_save_code = rpc_server.dispatch_request(
         "POST",
         "/api/arena/config",
-        body={"arena_mode": "underground", "draft_source": "hsbox", "auto_battle": True},
+        body={"arena_mode": "underground", "draft_source": "hsbox", "auto_battle": True, "combat_strategy": "rule:aggro"},
     )
     assert win_save_code == 200 and win_save["ok"] is True
     assert win_save["config"]["arena_mode"] == "normal"
     assert win_save["config"]["draft_source"] == "hsbox"
     assert win_save["config"]["auto_battle"] is True
+    assert win_save["config"]["combat_strategy"] == "hsbox"
 
     monkeypatch.undo()
     sys_snap, sys_code = rpc_server.dispatch_request("GET", "/api/status")
@@ -1919,5 +1937,1253 @@ def test_audit_review_table_remaining_assertions(tmp_path: Path) -> None:
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
             race_res = list(ex.map(lambda _: race_feed.snapshot(), range(4)))
     assert len(calls) == 1 and all(r is not None for r in race_res) and len({id(r) for r in race_res}) == 1
+
+
+def test_arena_post_game_dismiss_and_auto_next_and_stop_after_game(tmp_path: Path) -> None:
+    blank_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ocr = _ScriptedOcrBackend()
+    perceiver = ArenaVisionPerceiver(ocr_backend=ocr)
+    feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "post_cache.json")
+    feed.load_from_payload(_sample_hsreplay_payload())
+
+    # 1) Post-game banners ("点击屏幕继续" / "任务完成") click through until ready_up appears.
+    post_screens = [
+        [("胜利", 960, 420), ("点击屏幕继续", 960, 780)],
+        [("任务完成", 960, 420)],
+        [("30/30", 1550, 930), ("开始", 1050, 885)],
+    ]
+    step = {"i": 0}
+    clicks: list[tuple[int, int]] = []
+
+    def _cap():
+        ocr.current_lines = post_screens[min(step["i"], len(post_screens) - 1)]
+        return blank_frame, None
+
+    def _clk(x: int, y: int) -> bool:
+        clicks.append((x, y))
+        step["i"] += 1
+        return True
+
+    runner = ArenaAutomationRunner(
+        ArenaRunConfig(arena_mode="normal", auto_battle=True, stability_frames=1, poll_interval_sec=0.01),
+        feed=feed,
+        perceiver=perceiver,
+        capture_fn=_cap,
+        click_fn=_clk,
+        sleep_fn=lambda _s: None,
+    )
+    runner._dismiss_post_game_to_arena()
+    assert clicks == [(960, 650), (960, 650)]
+
+    # 2) Auto-next-match loop plays Match 1 -> continues to Match 2 -> stops cleanly when stop_after_game is toggled on.
+    ocr.current_lines = [("30/30", 1550, 930), ("开始", 1050, 885)]
+    played = {"n": 0}
+
+    def _battle():
+        played["n"] += 1
+        if played["n"] == 2:
+            loop_runner.request_stop_after_game(True)
+        return played["n"] == 1
+
+    loop_clicks: list[tuple[int, int]] = []
+    loop_runner = ArenaAutomationRunner(
+        ArenaRunConfig(arena_mode="normal", auto_battle=True, stability_frames=1, poll_interval_sec=0.01),
+        feed=feed,
+        perceiver=perceiver,
+        capture_fn=lambda: (blank_frame, None),
+        click_fn=lambda x, y: (loop_clicks.append((x, y)), True)[1],
+        battle_runner_fn=_battle,
+        sleep_fn=lambda _s: None,
+    )
+    snap = loop_runner.run()
+    assert snap["stopped_reason"] == "stop_after_game"
+    assert snap["matches_played"] == 2
+    assert snap["matches_won"] == 1
+    assert len(loop_clicks) == 2
+
+
+def test_arena_idle_draft_preview_skips_cold_paddle_on_win32(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    from engine import arena as engine_arena
+    from hshelm_strategies.hsbox.ocr import paddle_adapter
+
+    preview = engine_arena.IdleDraftPreview()
+    monkeypatch.setattr(engine_arena.sys, "platform", "win32")
+
+    class _ColdShared:
+        def is_ready(self) -> bool:
+            return False
+
+    monkeypatch.setattr(paddle_adapter, "get_shared_ocr_adapter", lambda: _ColdShared())
+    started: list[object] = []
+    monkeypatch.setattr(threading.Thread, "start", lambda self: started.append(self))
+
+    assert preview.poll({"x": 0, "y": 0, "width": 1920, "height": 1080}) is None
+    assert started == []
+
+
+def test_arena_battling_exposes_match_and_box_winrate(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+    from types import SimpleNamespace
+    from engine import arena as engine_arena, system as engine_system
+    from hshelm_operator.actuator import fsm_action as fsm
+
+    monkeypatch.setattr(
+        engine_arena,
+        "arena_brief_snapshot",
+        lambda: {
+            "running": True,
+            "starting": False,
+            "advising_only": False,
+            "auto_battle": True,
+            "combat_strategy": "hsbox",
+            "stop_after_game": True,
+            "stage": "battling",
+            "stage_label": "竞技场 · 对局进行中",
+            "arena_mode": "normal",
+            "draft_source": "hsreplay",
+            "hero_class": "MAGE",
+            "hero_class_zh": "法师",
+            "drafted_count": 30,
+            "arena_wins": 2,
+            "arena_losses": 1,
+            "matches_played": 3,
+            "matches_won": 2,
+            "last_error": None,
+            "stopped_reason": "",
+            "draft_overlay": None,
+        },
+    )
+    monkeypatch.setattr(engine_system, "game_window_bounds", lambda: {"x": 0, "y": 0, "width": 1920, "height": 1080})
+    monkeypatch.setattr(fsm, "FSM_state", "Battling")
+    monkeypatch.setattr(fsm, "time_begin", time.time() - 42)
+    monkeypatch.setattr(fsm, "log_state", SimpleNamespace(available=True, game_generation=7, game_num_turns_in_play=4, is_my_turn=True))
+    monkeypatch.setattr(fsm, "_concede_last_rate", 63.5)
+    monkeypatch.setattr(fsm, "effective_uses_box_ai", lambda value=None: True)
+
+    snap = engine_system.status_snapshot()
+    assert snap["in_game"] is True
+    assert snap["match"]["arena"] is True
+    assert snap["match"]["id"] == "arena:7"
+    assert snap["match"]["combat_strategy"] == "hsbox"
+    assert snap["match"]["stop_after_game"] is True
+    assert snap["match"]["turn"] == 4
+    assert snap["match"]["our_turn"] is True
+    assert snap["concede_detect"]["rate"] == 63.5
+
+
+def test_arena_idle_status_auto_syncs_progress_and_mana_curve_from_logs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import base64
+    from engine import arena as engine_arena, state as engine_state
+    from hshelm_operator.perception.arena_log import (
+        decode_hearthstone_deckstring,
+        read_arena_deck_from_decks_log,
+    )
+
+    log_root = tmp_path / "Logs"
+    sess_old = log_root / "Hearthstone_2026_12_21_10_00_00"
+    sess_new = log_root / "Hearthstone_2026_12_22_11_00_00"
+    sess_old.mkdir(parents=True)
+    sess_new.mkdir(parents=True)
+
+    # 1) Even when newest session has no Arena.log yet, idle status syncs active draft & mana curve from recent Arena.log
+    (sess_old / "Arena.log").write_text(
+        "D 10:00:01.000 DraftManager.OnChoicesAndContents - Draft Deck ID: 778899, Hero CardID = HERO_08, wins=3, losses=1\n"
+        "D 10:00:02.000 SetDraftMode - DRAFTING\n"
+        "D 10:00:03.000 DraftManager.OnChoicesAndContents - Deck card: CS2_029\n"
+        "D 10:00:03.001 DraftManager.OnChoicesAndContents - Deck card: CS2_172\n"
+        "D 10:00:03.002 DraftManager.OnChoicesAndContents - Deck card: CS2_186\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(engine_state, "load_config", lambda: {"log_root": str(log_root), "name": "Test#1234"})
+    st = engine_arena.api_arena_status()
+    assert st["running"] is False
+    assert st["runner"] is not None
+    assert st["runner"]["hero_class"] == "MAGE"
+    assert st["runner"]["hero_class_zh"] == "法师"
+    assert st["runner"]["drafted_count"] == 3
+    assert st["runner"]["arena_wins"] == 3
+    assert st["runner"]["arena_losses"] == 1
+    assert st["runner"]["mana_curve"]["2"] == 1  # CS2_172 (2-cost)
+    assert st["runner"]["mana_curve"]["4"] == 1  # CS2_029 (4-cost)
+    assert st["runner"]["mana_curve"]["7+"] == 1  # CS2_186 (7-cost)
+    assert len(st["runner"]["deck_rows"]) == 3
+
+    # 2) Deckstring decoder handles 1-copy, 2-copy, and 3+-copy Arena decks via Decks.log fallback
+    def _varint(val: int) -> bytes:
+        out = bytearray()
+        while True:
+            b = val & 0x7F
+            val >>= 7
+            if val:
+                out.append(b | 0x80)
+            else:
+                out.append(b)
+                return bytes(out)
+
+    # Build deckstring: version=1, fmt=1, 1 hero (dbf 637=HERO_08), 1 single (dbf 315=CS2_029), 0 double, 1 multi (dbf 216=CS2_172 x3)
+    raw_bytes = b"".join([
+        b"\x00",
+        _varint(1),
+        _varint(1),
+        _varint(1), _varint(637),
+        _varint(1), _varint(315),
+        _varint(0),
+        _varint(1), _varint(216), _varint(3),
+    ])
+    code = base64.b64encode(raw_bytes).decode("ascii")
+    hero_cid, cards = decode_hearthstone_deckstring(code, dbf_to_card_id={637: "HERO_08", 315: "CS2_029", 216: "CS2_172"})
+    assert hero_cid == "HERO_08"
+    assert cards == ["CS2_029", "CS2_172", "CS2_172", "CS2_172"]
+
+    (sess_new / "Arena.log").write_text(
+        "D 11:00:01.000 DraftManager.OnBegin - Draft Deck ID: 991122, Hero CardID = HERO_08\n"
+        "D 11:00:02.000 SetDraftMode - ACTIVE_DRAFT_DECK\n",
+        encoding="utf-8",
+    )
+    (sess_new / "Decks.log").write_text(
+        "I 11:00:03.000 ### 竞技模式套牌\n"
+        "I 11:00:03.001 # Deck ID: 991122\n"
+        f"I 11:00:03.002 {code}\n",
+        encoding="utf-8",
+    )
+    parsed = read_arena_deck_from_decks_log(
+        log_root,
+        draft_deck_id="991122",
+        dbf_to_card_id={637: "HERO_08", 315: "CS2_029", 216: "CS2_172"},
+    )
+    assert parsed is not None
+    assert parsed["drafted_cards"] == ["CS2_029", "CS2_172", "CS2_172", "CS2_172"]
+
+    # Real catalog also resolves CS2_029 & CS2_172 via live api_arena_status() Decks.log fallback!
+    st2 = engine_arena.api_arena_status()
+    assert st2["runner"]["drafted_count"] == 4
+    assert st2["runner"]["mana_curve"]["2"] == 3
+    assert st2["runner"]["mana_curve"]["4"] == 1
+
+
+def test_sidebar_overlay_text_never_hijacks_splash_main_menu_or_mode_select() -> None:
+    """Regression: top-right sidebar text at (1660, 92) / (1701, 251) must never hijack clicks."""
+    blank_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ocr = _ScriptedOcrBackend()
+    perceiver = ArenaVisionPerceiver(ocr_backend=ocr)
+
+    # 1) Splash screen: overlay log "点击「点击开始」" sits above real "点击开始" (960, 872)
+    ocr.current_lines = [
+        ("普通竞技场", 1660, 92),
+        ("点击「点击开始」", 1701, 251),
+        ("健康游戏忠告", 960, 620),
+        ("点击开始", 960, 872),
+    ]
+    p_splash = perceiver.inspect_frame(blank_frame, target_mode="normal")
+    assert p_splash.screen == "loading"
+    assert p_splash.action_point == (960, 872)
+
+    # 2) Post-click loading screen: only overlay still says "点击「点击开始」" — must NOT click sidebar!
+    ocr.current_lines = [
+        ("普通竞技场", 1660, 92),
+        ("点击「点击开始」", 1703, 254),
+        ("健康游戏忠告", 960, 620),
+    ]
+    p_loading = perceiver.inspect_frame(blank_frame, target_mode="normal")
+    assert p_loading.screen == "loading"
+    assert p_loading.action_point is None
+
+    # 3) Main Menu: sidebar header "普通竞技场" (1660, 92) & log "点击「竞技模式」" (1700, 260) sit above real (960, 482)
+    ocr.current_lines = [
+        ("普通竞技场", 1660, 92),
+        ("点击「竞技模式」", 1700, 260),
+        ("传统对战", 960, 330),
+        ("酒馆战棋", 960, 407),
+        ("竞技模式", 960, 482),
+    ]
+    p_menu = perceiver.inspect_frame(blank_frame, target_mode="normal")
+    assert p_menu.screen == "main_menu"
+    assert p_menu.action_point == (960, 482)
+
+    # 4) Mode select: sidebar "普通竞技场" (1660, 92) must not hijack real button (680, 520)
+    ocr.current_lines = [
+        ("普通竞技场", 1660, 92),
+        ("普通竞技场", 680, 520),
+        ("地下竞技场", 1180, 520),
+    ]
+    p_mode = perceiver.inspect_frame(blank_frame, target_mode="normal")
+    assert p_mode.screen == "mode_select"
+    assert p_mode.action_point == (680, 520)
+
+    # 5) Own overlay sidebar header ("炉石星舵") + "等待手动入场" / "通票入场" must NOT false-trigger ticket_entry!
+    ocr.current_lines = [
+        ("炉石星舵", 1660, 42),
+        ("等待手动入场", 1690, 155),
+        ("正在检查旅店通票与金币入场", 1700, 195),
+        ("选择英雄", 845, 135),
+        ("牧师", 518, 520),
+        ("法师", 845, 520),
+        ("战士", 1172, 520),
+    ]
+    p_hero = perceiver.inspect_frame(blank_frame, target_mode="normal")
+    assert p_hero.screen == "hero_pick"
+    assert len(p_hero.candidates) == 3
+
+
+def test_windows_draft_overlay_ttl_survives_ocr_pass_and_expires_on_stall(monkeypatch: Any) -> None:
+    """Windows DRAFT_OVERLAY_TTL survives a 6.5s OCR pass without flickering, and still expires after 10s stall."""
+    import sys as _sys
+    import threading
+    from types import SimpleNamespace
+    from hshelm_operator.actuator import arena_runner as ar_mod
+    from engine import arena as engine_arena
+
+    if _sys.platform == "win32":
+        assert ar_mod.DRAFT_OVERLAY_TTL >= 8.0
+
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(ar_mod, "time", SimpleNamespace(time=ar_mod.time.time, monotonic=lambda: clock.now))
+
+    runner = ArenaAutomationRunner(
+        ArenaRunConfig(arena_mode="normal", draft_source="hsbox", auto_battle=False, advising_only=False)
+    )
+    runner._set_stage("card_pick", "识别到卡牌三选一")
+    runner._note_draft_phase("CARD_PICK")
+    monkeypatch.setattr(engine_arena, "_ARENA_RUNNER", runner)
+    monkeypatch.setattr(engine_arena, "_ARENA_THREAD", threading.current_thread())
+    monkeypatch.setattr(engine_arena, "_ARENA_STARTING", False)
+
+    if _sys.platform == "win32":
+        clock.now += 6.5
+        assert engine_arena.arena_brief_snapshot()["draft_overlay"] == {"phase": "CARD_PICK", "cards": []}
+
+    clock.now += 10.0
+    assert engine_arena.arena_brief_snapshot()["draft_overlay"] is None
+
+
+def test_arena_rewards_multi_step_chest_open_then_auto_gold_buy_next_run(tmp_path: Path) -> None:
+    """End-to-end: chest open -> unlabeled reward parcels -> revealed 55 Gold + Done -> 0 tickets -> 150G buy -> next Hero Pick."""
+    blank_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ocr = _ScriptedOcrBackend()
+    perceiver = ArenaVisionPerceiver(ocr_backend=ocr)
+    feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "rewards_loop_cache.json")
+    feed.load_from_payload(_sample_hsreplay_payload())
+
+    screens = [
+        # 1) Arena run ended -> Reward chest prompt
+        [("最终奖励", 960, 180), ("打开宝箱", 960, 560)],
+        # 2) Chest popped open into glowing unlabeled reward boxes (no text yet!)
+        [],
+        # 3) Parcel clicked -> reveals 55 Gold + Card Pack + Done button (must NOT misclassify 55 Gold as ticket shop!)
+        [("55金币", 720, 440), ("1个卡牌包", 1200, 440), ("完成", 960, 860)],
+        # 4) Back to Normal Arena lobby with 0 tickets -> click 获取更多
+        [("普通竞技场", 760, 120), ("最佳奖励", 760, 260), ("0张通票", 1500, 520), ("获取更多", 1500, 720)],
+        # 5) Ticket shop modal -> select 150 Gold (Runestone 12 must be avoided!)
+        [("炉石传说：旅店通票", 960, 200), ("1张通票", 780, 460), ("150金币", 800, 760), ("12符文石", 1180, 760), ("购买", 960, 880)],
+        # 6) Confirm 150 Gold purchase
+        [("炉石传说：旅店通票", 960, 200), ("1张通票", 780, 460), ("150金币", 800, 760), ("购买", 960, 880)],
+        # 7) Purchase complete toast -> click 确定
+        [("购买完成", 960, 360), ("1张旅店通票", 960, 480), ("确定", 960, 780)],
+        # 8) Shop still open behind toast -> close shop via neutral backdrop
+        [("炉石传说：旅店通票", 960, 200), ("1张通票", 780, 460), ("2张通票", 1120, 460)],
+        # 9) Back to Normal Arena lobby with 1 ticket -> click 入场
+        [("普通竞技场", 760, 120), ("1张通票", 1500, 520), ("入场", 1485, 865)],
+        # 10) Entered next run's Hero Pick!
+        [("选择英雄", 845, 135), ("牧师", 518, 520), ("法师", 845, 520), ("战士", 1172, 520)],
+    ]
+    step_idx = {"i": 0}
+    clicks: list[tuple[int, int]] = []
+
+    def _capture() -> tuple[Any, None]:
+        idx = min(step_idx["i"], len(screens) - 1)
+        ocr.current_lines = screens[idx]
+        return blank_frame, None
+
+    runner_holder: dict[str, ArenaAutomationRunner] = {}
+
+    def _click(x: int, y: int) -> bool:
+        clicks.append((x, y))
+        step_idx["i"] += 1
+        # Stop once next run's Hero Pick is clicked!
+        if step_idx["i"] >= len(screens):
+            runner_holder["r"].request_stop("next_run_started")
+        return True
+
+    cfg = ArenaRunConfig(
+        arena_mode="normal",
+        draft_source="hsbox",
+        auto_battle=True,
+        auto_new_ticket=True,
+        auto_buy_ticket_gold=True,
+        combat_strategy="hsbox",
+        advising_only=False,
+        stability_frames=1,
+        poll_interval_sec=0.0,
+    )
+    runner = ArenaAutomationRunner(
+        cfg,
+        feed=feed,
+        perceiver=perceiver,
+        capture_fn=_capture,
+        click_fn=_click,
+        sleep_fn=lambda _s: None,
+    )
+    runner_holder["r"] = runner
+    snap = runner.run()
+
+    assert snap["stopped_reason"] == "next_run_started"
+    # Verify exact sequence:
+    # 0: chest center (960, 540)
+    # 1: first parcel sweep (960, 540)
+    # 2: Done button (960, 860)
+    # 3: 获取更多 (1500, 720)
+    # 4: 150金币 (800, 760) — never clicked 12符文石 (1180, 760)!
+    # 5: 购买 (960, 880)
+    # 6: 确定 (960, 780)
+    # 7: close shop (220, 420)
+    # 8: 入场 (1485, 865)
+    # 9: Hero pick slot in next run!
+    assert clicks[0] == (960, 540)
+    assert clicks[1] == (960, 540)
+    assert clicks[2] == (960, 860)
+    assert clicks[3] == (1500, 720)
+    assert clicks[4] == (800, 760)
+    assert clicks[5] == (960, 880)
+    assert clicks[6] == (960, 780)
+    assert clicks[7] == (220, 420)
+    assert clicks[8] == (1485, 865)
+    assert all(pt != (1180, 760) for pt in clicks)
+    assert len(clicks) == 10
+
+
+def test_ready_up_deck_never_misclassified_as_ticket_entry_even_with_ticket_and_gold_text() -> None:
+    """Regression: already drafted Ready-Up screen with prize/ticket text must classify as ready_up, NOT ticket_entry."""
+    blank_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ocr = _ScriptedOcrBackend()
+    perceiver = ArenaVisionPerceiver(ocr_backend=ocr)
+
+    # Ready-Up screen that also displays "最佳奖励 / 1张通票 / 获取更多 / 5胜或2负" in UI/prize preview
+    ocr.current_lines = [
+        ("做好准备", 1050, 210),
+        ("当前奖励等级：", 780, 360),
+        ("最佳奖励", 780, 410),
+        ("1张通票", 1473, 504),
+        ("获取更多", 1480, 560),
+        ("查看套牌", 1500, 610),
+        ("胜场：", 780, 620),
+        ("失败：", 780, 740),
+        ("5胜或2负", 780, 820),
+        ("开始", 1480, 820),
+    ]
+    perc = perceiver.inspect_frame(
+        blank_frame,
+        target_mode="normal",
+        drafted_count=30,
+        draft_mode_log="ACTIVE_DRAFT_DECK",
+    )
+    assert perc.screen == "ready_up"
+    assert perc.draft_phase == "READY_UP"
+    assert perc.action_point == (1480, 820)
+
+
+def test_api_arena_stop_idempotent_when_idle() -> None:
+    """Calling api_arena_stop('now') when already stopped must return ok=True without false error toast."""
+    from engine import arena as engine_arena
+
+    res = engine_arena.api_arena_stop({"mode": "now"})
+    assert res["ok"] is True
+
+
+def test_post_game_bottom_click_to_continue_and_defeat_banner_recognized_in_main_loop(tmp_path: Path) -> None:
+    """Regression: CN Hearthstone '点击继续' at y=1030 and '战败' banner must advance in both post-game & main loop."""
+    blank_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ocr = _ScriptedOcrBackend()
+    perceiver = ArenaVisionPerceiver(ocr_backend=ocr)
+    feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "postgame_cache.json")
+    feed.load_from_payload(_sample_hsreplay_payload())
+
+    # 1) Bottom-edge "点击继续" at y=1030 (was clipped when y1=1020!)
+    ocr.current_lines = [("哥的狂鼠贼坑", 160, 940), ("+47", 1040, 930), ("点击继续", 960, 1030)]
+    p1 = perceiver.inspect_frame(blank_frame, target_mode="normal", draft_mode_log="ACTIVE_DRAFT_DECK")
+    assert p1.screen == "post_game"
+    assert p1.action_point == (960, 650)
+
+    # 2) Defeat banner "战败"
+    ocr.current_lines = [("战败", 960, 480)]
+    p2 = perceiver.inspect_frame(blank_frame, target_mode="normal", draft_mode_log="ACTIVE_DRAFT_DECK")
+    assert p2.screen == "post_game"
+    assert p2.action_point == (960, 650)
+
+    # 3) Main loop recovers when stuck on post-game "点击继续" and returns to Ready-Up
+    screens = [
+        [("点击继续", 960, 1030)],
+        [("做好准备", 1050, 210), ("查看套牌", 1500, 560), ("开始", 1480, 820)],
+    ]
+    idx = {"i": 0}
+    clicks: list[tuple[int, int]] = []
+
+    def _capture() -> tuple[Any, None]:
+        ocr.current_lines = screens[min(idx["i"], len(screens) - 1)]
+        return blank_frame, None
+
+    def _click(x: int, y: int) -> bool:
+        clicks.append((x, y))
+        idx["i"] += 1
+        return True
+
+    runner = ArenaAutomationRunner(
+        ArenaRunConfig(arena_mode="normal", draft_source="hsbox", auto_battle=False, advising_only=False, poll_interval_sec=0.0),
+        feed=feed,
+        perceiver=perceiver,
+        capture_fn=_capture,
+        click_fn=_click,
+        sleep_fn=lambda _s: None,
+    )
+    snap = runner.run()
+    assert clicks == [(960, 650)]
+    assert snap["stopped_reason"] == "draft_completed"
+
+
+def test_inspect_unfinished_power_game_and_arena_mid_match_resume(tmp_path: Path) -> None:
+    """Mid-match Arena resume: unfinished GT_ARENA resumes directly when auto_battle=True; GT_RANKED & draft-only still abort."""
+    from hshelm_operator.perception.arena_log import arena_power_updates, inspect_unfinished_power_game
+
+    session_dir = tmp_path / "Hearthstone_2026_12_22_15_00_00"
+    session_dir.mkdir(parents=True)
+    power_log = session_dir / "Power.log"
+
+    # 1) Completed game -> None
+    power_log.write_text(
+        "D 15:00:01.0000000 GameState.DebugPrintPower() - CREATE_GAME\n"
+        "D 15:00:01.0100000 GameState.DebugPrintPower() -     GameEntity EntityID=1\n"
+        "D 15:00:01.0200000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STATE value=RUNNING\n"
+        "D 15:00:01.0300000 GameState.DebugPrintGame() - GameType=GT_ARENA\n"
+        "D 15:05:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STATE value=COMPLETE\n",
+        encoding="utf-8",
+    )
+    assert inspect_unfinished_power_game(str(tmp_path)) is None
+
+    # 2) Completed GT_RANKED followed by unfinished GT_ARENA -> exact offset + arena_power_updates replays it
+    game1 = (
+        "D 15:00:01.0000000 GameState.DebugPrintPower() - CREATE_GAME\n"
+        "D 15:00:01.0100000 GameState.DebugPrintPower() -     GameEntity EntityID=1\n"
+        "D 15:00:01.0200000 GameState.DebugPrintGame() - GameType=GT_RANKED\n"
+        "D 15:05:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STATE value=COMPLETE\n"
+    )
+    game2 = (
+        "D 15:10:01.0000000 GameState.DebugPrintPower() - CREATE_GAME\n"
+        "D 15:10:01.0100000 GameState.DebugPrintPower() -     GameEntity EntityID=1\n"
+        "D 15:10:01.0200000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STATE value=RUNNING\n"
+        "D 15:10:01.0300000 GameState.DebugPrintGame() - GameType=GT_ARENA\n"
+    )
+    power_log.write_bytes((game1 + game2).encode("utf-8"))
+    info = inspect_unfinished_power_game(str(tmp_path))
+    assert info is not None
+    assert info["is_arena"] is True
+    assert info["game_type"] == "GT_ARENA"
+    assert info["create_offset"] == len(game1.encode("utf-8"))
+
+    updates = arena_power_updates(str(tmp_path), info["path"], info["create_offset"])
+    first_batch = next(updates)
+    assert first_batch is not None
+    assert len(first_batch.message_list) >= 2
+
+    # 3) ArenaAutomationRunner with auto_battle=True resumes unfinished GT_ARENA directly (no unowned_game abort)
+    blank_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ocr = _ScriptedOcrBackend()
+    perceiver = ArenaVisionPerceiver(ocr_backend=ocr)
+    feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "resume_cache.json")
+    feed.load_from_payload(_sample_hsreplay_payload())
+    battle_calls = 0
+
+    def _fake_battle() -> bool:
+        nonlocal battle_calls
+        battle_calls += 1
+        runner.request_stop_after_game()
+        return True
+
+    runner = ArenaAutomationRunner(
+        ArenaRunConfig(
+            arena_mode="normal",
+            draft_source="hsbox",
+            auto_battle=True,
+            advising_only=False,
+            log_root=str(tmp_path),
+            poll_interval_sec=0.0,
+        ),
+        feed=feed,
+        perceiver=perceiver,
+        capture_fn=lambda: (blank_frame, None),
+        click_fn=lambda _x, _y: True,
+        battle_runner_fn=_fake_battle,
+        sleep_fn=lambda _s: None,
+    )
+    snap = runner.run()
+    assert battle_calls == 1
+    assert snap["matches_played"] == 1
+    assert snap["matches_won"] == 1
+    assert snap["stopped_reason"] == "stop_after_game"
+
+    # 4) Draft-only (auto_battle=False) must still refuse unfinished GT_ARENA
+    draft_only_runner = ArenaAutomationRunner(
+        ArenaRunConfig(
+            arena_mode="normal",
+            draft_source="hsbox",
+            auto_battle=False,
+            advising_only=False,
+            log_root=str(tmp_path),
+            poll_interval_sec=0.0,
+        ),
+        feed=feed,
+        perceiver=perceiver,
+        capture_fn=lambda: (blank_frame, None),
+        click_fn=lambda _x, _y: True,
+        sleep_fn=lambda _s: None,
+    )
+    snap_draft_only = draft_only_runner.run()
+    assert snap_draft_only["stopped_reason"] == "unowned_game"
+
+    # 5) Unfinished GT_RANKED must still be refused even when auto_battle=True
+    power_log.write_text(
+        "D 15:20:01.0000000 GameState.DebugPrintPower() - CREATE_GAME\n"
+        "D 15:20:01.0100000 GameState.DebugPrintPower() -     GameEntity EntityID=1\n"
+        "D 15:20:01.0200000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STATE value=RUNNING\n"
+        "D 15:20:01.0300000 GameState.DebugPrintGame() - GameType=GT_RANKED\n",
+        encoding="utf-8",
+    )
+    ranked_info = inspect_unfinished_power_game(str(tmp_path))
+    assert ranked_info is not None and ranked_info["is_arena"] is False
+    ranked_runner = ArenaAutomationRunner(
+        ArenaRunConfig(
+            arena_mode="normal",
+            draft_source="hsbox",
+            auto_battle=True,
+            advising_only=False,
+            log_root=str(tmp_path),
+            poll_interval_sec=0.0,
+        ),
+        feed=feed,
+        perceiver=perceiver,
+        capture_fn=lambda: (blank_frame, None),
+        click_fn=lambda _x, _y: True,
+        battle_runner_fn=lambda: True,
+        sleep_fn=lambda _s: None,
+    )
+    snap_ranked = ranked_runner.run()
+    assert snap_ranked["stopped_reason"] == "unowned_game"
+
+
+def test_box_queue_gate_and_arena_box_crash_circuit_breaker(tmp_path: Path, monkeypatch) -> None:
+    """Debounced HSBox circuit-breaker tolerates transient hiccups/packet loss and blocks on sustained crashes."""
+    import sys
+
+    from hshelm_operator.perception import config as cfg_mod
+    from hshelm_strategies.hsbox.box_api import health
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    now = [100.0]
+
+    def _fake_sleep(sec: float, stop_event=None) -> bool:
+        now[0] += max(0.5, float(sec))
+        return not (stop_event is not None and stop_event.is_set())
+
+    monkeypatch.setattr(health.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(health, "_sleep_interruptible", _fake_sleep)
+    health.reset_box_fault_tracker()
+
+    # 1) Mid-match debounce: transient missing (<10s) or hung (<30s) must NOT trip
+    monkeypatch.setattr(health, "box_health", lambda force=False: "missing")
+    assert health.box_runtime_fault_error() == ""
+    now[0] += 8.0
+    assert health.box_runtime_fault_error() == ""
+    monkeypatch.setattr(health, "box_health", lambda force=False: "running")
+    assert health.box_runtime_fault_error() == ""
+
+    # Sustained missing (>=10s) trips
+    monkeypatch.setattr(health, "box_health", lambda force=False: "missing")
+    assert health.box_runtime_fault_error() == ""
+    now[0] += 10.5
+    assert "未运行" in health.box_runtime_fault_error()
+
+    # Transient hung (20s < 30s) does NOT trip; sustained hung (>=30s) trips
+    health.reset_box_fault_tracker()
+    monkeypatch.setattr(health, "box_health", lambda force=False: "hung")
+    assert health.box_runtime_fault_error() == ""
+    now[0] += 20.0
+    assert health.box_runtime_fault_error() == ""
+    now[0] += 11.0
+    assert "无响应" in health.box_runtime_fault_error()
+    health.reset_box_fault_tracker()
+
+    # 2) Pre-queue gate: transient CDP packet loss recovers cleanly within 45s grace window
+    monkeypatch.setattr(health, "box_health", lambda force=False: "running")
+    monkeypatch.setattr(cfg_mod, "box_dom_settings", lambda: {"enabled": True, "port": 9222, "dom_only": True})
+    cdp_attempts = iter([False, False, False, True])
+    monkeypatch.setattr(health, "_probe_cdp_ready", lambda port, timeout=2.0: next(cdp_attempts, True))
+    assert health.box_queue_gate_error(force=True, cdp_grace_sec=45.0) == ""
+
+    # Sustained CDP 9222 failure past 45s grace window blocks queueing
+    monkeypatch.setattr(health, "_probe_cdp_ready", lambda port, timeout=2.0: False)
+    assert "9222" in health.box_queue_gate_error(force=True, cdp_grace_sec=45.0)
+
+    # OCR mode (DOM disabled) passes when box_health == "running" even without CDP
+    monkeypatch.setattr(cfg_mod, "box_dom_settings", lambda: {"enabled": False, "port": 9222, "dom_only": False})
+    monkeypatch.setattr(health, "_probe_cdp_ready", lambda port, timeout=1.5: False)
+    assert health.box_queue_gate_error(force=True) == ""
+
+    # 3) Arena Ready-Up must abort with box_unavailable and zero Start clicks when box guard trips
+    blank_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ocr = _ScriptedOcrBackend()
+    ocr.current_lines = [("做好准备", 1050, 210), ("查看套牌", 1500, 560), ("开始", 1480, 820)]
+    perceiver = ArenaVisionPerceiver(ocr_backend=ocr)
+    feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "box_guard_cache.json")
+    feed.load_from_payload(_sample_hsreplay_payload())
+    clicks: list[tuple[int, int]] = []
+
+    runner = ArenaAutomationRunner(
+        ArenaRunConfig(
+            arena_mode="normal",
+            draft_source="hsbox",
+            auto_battle=True,
+            advising_only=False,
+            combat_strategy="hsbox",
+            poll_interval_sec=0.0,
+        ),
+        feed=feed,
+        perceiver=perceiver,
+        capture_fn=lambda: (blank_frame, None),
+        click_fn=lambda x, y: (clicks.append((x, y)), True)[1],
+        sleep_fn=lambda _s: None,
+    )
+    monkeypatch.setattr(runner, "_box_unavailable_reason", lambda *, before_queue=False: "炉石盒子未运行，请手动打开盒子后再开始。")
+    snap = runner.run()
+    assert clicks == []
+    assert snap["stopped_reason"] == "box_unavailable"
+
+
+def test_ladder_fsm_box_crash_circuit_breaker_blocks_queue_and_post_game_start(monkeypatch) -> None:
+    """Ladder FSM must abort on sustained HSBox crash and never click match_opponent or post-game Start."""
+    import sys
+
+    from hshelm_operator.actuator import fsm_action
+    from hshelm_strategies.hsbox.box_api import health
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(fsm_action, "effective_uses_box_ai", lambda: True)
+    monkeypatch.setattr(fsm_action, "quitting_flag", False)
+    monkeypatch.setattr(fsm_action, "stop_after_current_game", False)
+    monkeypatch.setattr(fsm_action, "box_stop_reason", "")
+    monkeypatch.setattr(fsm_action, "game_count", 1)
+    monkeypatch.setattr(fsm_action, "_sleep_interruptible", lambda _s: None)
+    monkeypatch.setattr(fsm_action, "_note_memory_at_game_end", lambda: None)
+    monkeypatch.setattr(fsm_action, "print_out", lambda: None)
+    monkeypatch.setattr(health, "box_queue_gate_error", lambda **_: "炉石盒子未运行，请手动打开盒子后再开始。")
+    monkeypatch.setattr(health, "box_runtime_fault_error", lambda **_: "")
+
+    called = {"match": 0, "post_start": 0}
+    monkeypatch.setattr(
+        fsm_action.click,
+        "run_hearthstone_action",
+        lambda fn, *a, **kw: called.__setitem__(
+            "post_start" if fn is fsm_action.click_post_game_start else "match",
+            called["post_start" if fn is fsm_action.click_post_game_start else "match"] + 1,
+        ),
+    )
+
+    # 1) ChoosingHeroAction must SystemExit before clicking match_opponent
+    fsm_action.shutdown_event.clear()
+    try:
+        try:
+            fsm_action.ChoosingHeroAction()
+            raise AssertionError("ChoosingHeroAction should have exited on crashed HSBox")
+        except SystemExit:
+            pass
+        assert called["match"] == 0
+        assert "未运行" in fsm_action.box_stop_reason
+        assert fsm_action.quitting_flag is True
+        assert fsm_action.stop_after_current_game is True
+
+        # 2) QuittingBattle must SystemExit before clicking post-game Start when box_queue_gate_error trips
+        fsm_action.quitting_flag = False
+        fsm_action.stop_after_current_game = False
+        fsm_action.box_stop_reason = ""
+        fsm_action.shutdown_event.clear()
+        monkeypatch.setattr(fsm_action.get_screen, "get_state", lambda: fsm_action.FSM_QUITTING_BATTLE)
+        monkeypatch.setattr(fsm_action, "start_button_present", lambda: True)
+        try:
+            fsm_action.QuittingBattle()
+            raise AssertionError("QuittingBattle should have exited before clicking Start on dead HSBox")
+        except SystemExit:
+            pass
+        assert called["post_start"] == 0
+        assert "未运行" in fsm_action.box_stop_reason
+        assert fsm_action.quitting_flag is True
+    finally:
+        fsm_action.shutdown_event.clear()
+
+
+def test_arena_rewards_with_revealed_tavern_ticket_opens_top_chest_and_done(tmp_path: Path) -> None:
+    """Regression: revealed '旅店通票 x1' during IN_REWARDS must stay in rewards, click top chest (960,315), then Done (960,540)."""
+    blank_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    ocr = _ScriptedOcrBackend()
+    perceiver = ArenaVisionPerceiver(ocr_backend=ocr)
+    feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "reward_ticket_cache.json")
+    feed.load_from_payload(_sample_hsreplay_payload())
+
+    # 1) Live repro: HSBox left widget + revealed "旅店通票 x1" + unopened top blue box while Arena.log is IN_REWARDS
+    ocr.current_lines = [
+        ("切换外置", 220, 420),
+        ("地上竞技场模式环境", 210, 460),
+        ("21.1%", 240, 520),
+        ("旅店通票", 1300, 660),
+        ("x1", 1300, 740),
+    ]
+    p1 = perceiver.inspect_frame(blank_frame, target_mode="normal", draft_mode_log="IN_REWARDS")
+    assert p1.screen == "rewards", f"Expected rewards during IN_REWARDS, got {p1.screen}"
+    assert (p1.extra or {}).get("reward_action") == "open_boxes"
+
+    # 2) Center Done button at (960, 540) must be recognized as click_done (was previously clipped by y>=640!)
+    ocr.current_lines = [("旅店通票", 1300, 660), ("x1", 1300, 740), ("完成", 960, 540)]
+    p2 = perceiver.inspect_frame(blank_frame, target_mode="normal", draft_mode_log="IN_REWARDS", in_rewards_flow=True)
+    assert p2.screen == "rewards"
+    assert (p2.extra or {}).get("reward_action") == "click_done"
+    assert p2.action_point == (960, 540)
+
+    # 3) End-to-end reward claiming: clicks chest -> top-center blue box (960,315) -> Done (960,540) -> exits to next run
+    session_dir = tmp_path / "Hearthstone_2026_12_22_15_50_00"
+    session_dir.mkdir(parents=True)
+    arena_log = session_dir / "Arena.log"
+    arena_log.write_text("D 15:50:01.0000000 SetDraftMode - IN_REWARDS\n", encoding="utf-8")
+
+    stage = {"step": 0}
+    clicks: list[tuple[int, int]] = []
+
+    def _capture() -> tuple[Any, None]:
+        if stage["step"] < 3:
+            ocr.current_lines = [("旅店通票", 1300, 660), ("x1", 1300, 740)]
+        elif stage["step"] == 3:
+            ocr.current_lines = [("旅店通票", 1300, 660), ("x1", 1300, 740), ("完成", 960, 540)]
+        else:
+            ocr.current_lines = [("普通竞技场", 720, 420), ("地下竞技场", 1200, 420)]
+        return blank_frame, None
+
+    def _click(x: int, y: int) -> bool:
+        clicks.append((x, y))
+        stage["step"] += 1
+        if stage["step"] == 4:
+            with arena_log.open("a", encoding="utf-8") as fh:
+                fh.write("D 15:50:20.0000000 SetDraftMode - NO_ACTIVE_DRAFT\n")
+        return True
+
+    runner = ArenaAutomationRunner(
+        ArenaRunConfig(
+            arena_mode="normal",
+            draft_source="hsreplay",
+            auto_battle=False,
+            auto_new_ticket=False,
+            advising_only=False,
+            log_root=str(tmp_path),
+            poll_interval_sec=0.0,
+        ),
+        feed=feed,
+        perceiver=perceiver,
+        capture_fn=_capture,
+        click_fn=_click,
+        sleep_fn=lambda _s: None,
+    )
+    snap = runner.run()
+    assert (960, 315) in clicks, f"Top-center reward chest (960,315) was not clicked! clicks={clicks}"
+    assert clicks[-1] == (960, 540)
+    assert snap["stopped_reason"] == "run_rewards_claimed"
+
+
+def test_hsbox_arena_draft_strategy_reads_hero_card_legendary_and_fold_dom(tmp_path: Path) -> None:
+    """HsBoxArenaDraftStrategy uses NetEase HSBox DOM hero winrates, card scores, legendary tiers, and fold discard%."""
+    from hshelm_strategies.arena import HsBoxArenaDomClient, HsBoxArenaDraftStrategy
+
+    class _FakeHsBoxDomClient(HsBoxArenaDomClient):
+        def __init__(self) -> None:
+            super().__init__(allow_official_hero_http=False)
+            self.hero_payload: dict[str, Any] = {
+                "stats": [
+                    {"game_type": "GT_ARENA", "hero": "DEATHKNIGHT", "win_cnt_7d": 5600, "game_cnt_7d": 10000, "select_cnt_7d": 1400},
+                    {"game_type": "GT_ARENA", "hero": "MAGE", "win_cnt_7d": 5100, "game_cnt_7d": 10000, "select_cnt_7d": 1500},
+                    {"game_type": "GT_ARENA", "hero": "ROGUE", "win_cnt_7d": 4700, "game_cnt_7d": 10000, "select_cnt_7d": 1600},
+                    {"game_type": "GT_UNDERGROUND_ARENA", "hero": "MAGE", "win_cnt_7d": 5900, "game_cnt_7d": 10000, "select_cnt_7d": 1300},
+                    {"game_type": "GT_UNDERGROUND_ARENA", "hero": "DEATHKNIGHT", "win_cnt_7d": 5200, "game_cnt_7d": 10000, "select_cnt_7d": 1400},
+                ],
+                "domRows": [],
+                "filterText": "",
+            }
+            self.card_payload: dict[str, Any] = {}
+            self.ai_rec_payload: Optional[dict[str, Any]] = None
+
+        def read_hero_stats(self, arena_mode):
+            gt = "GT_UNDERGROUND_ARENA" if arena_mode == "underground" else "GT_ARENA"
+            return self._parse_hero_payload(self.hero_payload, gt)
+
+        def read_card_recommendations(self, candidates, *, is_cut=False):
+            return self._parse_card_payload(candidates, self.card_payload)
+
+        def read_ai_draft_recommendation(self):
+            return self._parse_ai_draft_payload(self.ai_rec_payload) if self.ai_rec_payload else None
+
+    dom = _FakeHsBoxDomClient()
+    feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "hsbox_draft_cache.json")
+    feed.load_from_payload(_sample_hsreplay_payload())
+    fallback = PublicArenaDraftStrategy(feed=feed, allow_network=False)
+    strat = HsBoxArenaDraftStrategy(dom_client=dom, fallback=fallback)
+
+    # 1) Hero pick: normal mode picks DEATHKNIGHT (56.0%), underground picks MAGE (59.0%)
+    hero_cands = (
+        DraftCandidate(slot=0, card_id="MAGE", name_zh="法师", hero_class="MAGE"),
+        DraftCandidate(slot=1, card_id="DEATHKNIGHT", name_zh="死亡骑士", hero_class="DEATHKNIGHT"),
+        DraftCandidate(slot=2, card_id="ROGUE", name_zh="潜行者", hero_class="ROGUE"),
+    )
+    dec_normal = strat.decide_draft(DraftObservation(phase="HERO_PICK", arena_mode="normal", candidates=hero_cands))
+    assert dec_normal.provider_id == "hsbox_dom"
+    assert dec_normal.chosen_slot == 1 and dec_normal.chosen_card_id == "DEATHKNIGHT"
+
+    dec_ug = strat.decide_draft(DraftObservation(phase="HERO_PICK", arena_mode="underground", candidates=hero_cands))
+    assert dec_ug.provider_id == "hsbox_dom"
+    assert dec_ug.chosen_slot == 0 and dec_ug.chosen_card_id == "MAGE"
+
+    # 2) Card pick: HSBox DOM的主播评分 (95 vs 70 vs 60) drives choice over HSReplay
+    dom.card_payload = {
+        "domCards": [
+            {"idx": 0, "title": "寒冰箭", "rawText": "寒冰箭\n主播评分：70分\n点评：稳定直伤", "scoreText": "70分", "txtEls": ["主播评分：70分", "点评：稳定直伤"]},
+            {"idx": 1, "title": "火球术", "rawText": "火球术\n主播评分：95分\n点评：优质直伤解场一体", "scoreText": "95分", "txtEls": ["主播评分：95分", "点评：优质直伤解场一体"]},
+            {"idx": 2, "title": "奥术智慧", "rawText": "奥术智慧\n主播评分：60分\n点评：过牌偏慢", "scoreText": "60分", "txtEls": ["主播评分：60分", "点评：过牌偏慢"]},
+        ],
+        "foldCards": [],
+        "hsMatches": [],
+    }
+    card_cands = (
+        DraftCandidate(slot=0, card_id="CS2_024", name_zh="寒冰箭", cost=2),
+        DraftCandidate(slot=1, card_id="CS2_029", name_zh="火球术", cost=4),
+        DraftCandidate(slot=2, card_id="CS2_023", name_zh="奥术智慧", cost=3),
+    )
+    dec_card = strat.decide_draft(DraftObservation(phase="CARD_PICK", arena_mode="normal", hero_class="MAGE", candidates=card_cands))
+    assert dec_card.provider_id == "hsbox_dom"
+    assert dec_card.chosen_slot == 1 and dec_card.chosen_card_id == "CS2_029"
+    assert "95分" in dec_card.reason
+
+    # 3) Legendary Package Pick: T1 beats T2 even when T2 has slightly higher raw score
+    dom.card_payload = {
+        "domCards": [
+            {"idx": 0, "title": "大法师卡雷", "rawText": "大法师卡雷\n卡牌强度：T2\n点评：收益较慢", "scoreText": "T2", "txtEls": ["卡牌强度：T2", "点评：收益较慢"]},
+            {"idx": 1, "title": "阿莎曼", "rawText": "阿莎曼\n卡牌强度：T1\n点评：一锤定音", "scoreText": "T1", "txtEls": ["卡牌强度：T1", "点评：一锤定音"]},
+            {"idx": 2, "title": "雷弗拉尔", "rawText": "雷弗拉尔\n卡牌强度：T4\n点评：亏节奏", "scoreText": "T4", "txtEls": ["卡牌强度：T4", "点评：亏节奏"]},
+        ],
+        "foldCards": [],
+        "hsMatches": [
+            {"slot": 0, "found": True, "card_id": "CATA_458", "name_zh": "大法师卡雷", "score": "80", "arena_strength": "T2", "recommend": "收益较慢", "discard_percentage": 0},
+            {"slot": 1, "found": True, "card_id": "EDR_527", "name_zh": "阿莎曼", "score": "90", "arena_strength": "T1", "recommend": "一锤定音", "discard_percentage": 0},
+            {"slot": 2, "found": True, "card_id": "EDR_526", "name_zh": "雷弗拉尔", "score": "10", "arena_strength": "T4", "recommend": "亏节奏", "discard_percentage": 0},
+        ],
+    }
+    leg_cands = (
+        DraftCandidate(slot=0, card_id="CATA_458", name_zh="大法师卡雷"),
+        DraftCandidate(slot=1, card_id="EDR_527", name_zh="阿莎曼"),
+        DraftCandidate(slot=2, card_id="EDR_526", name_zh="雷弗拉尔"),
+    )
+    dec_leg = strat.decide_draft(DraftObservation(phase="LEGENDARY_PACKAGE_PICK", arena_mode="normal", hero_class="ROGUE", candidates=leg_cands))
+    assert dec_leg.provider_id == "hsbox_dom"
+    assert dec_leg.chosen_slot == 1 and "T1" in dec_leg.reason
+
+    # 4) Redraft Cut (35 cut 5): highest HSBox discard_percentage cuts first
+    dom.card_payload = {
+        "domCards": [],
+        "foldCards": [],
+        "hsMatches": [
+            {"slot": 0, "found": True, "card_id": "C1", "name_zh": "强牌", "score": "90", "arena_strength": None, "recommend": "", "discard_percentage": 0.02},
+            {"slot": 1, "found": True, "card_id": "C2", "name_zh": "废牌", "score": "30", "arena_strength": None, "recommend": "", "discard_percentage": 0.68},
+        ],
+    }
+    cut_cands = (
+        DraftCandidate(slot=0, card_id="C1", name_zh="强牌"),
+        DraftCandidate(slot=1, card_id="C2", name_zh="废牌"),
+    )
+    dec_cut = strat.decide_draft(DraftObservation(phase="REDRAFT_CUT", arena_mode="underground", candidates=cut_cands, redraft_cuts_remaining=1))
+    assert dec_cut.provider_id == "hsbox_dom"
+    assert dec_cut.chosen_slot == 1 and dec_cut.cut_card_ids == ("C2",)
+
+    # 5) On-screen HSBox `选择率` plaques take Priority 1: 70.57% (slot 1) beats T1 27.96% (slot 2) and T4 12.32% (slot 0)
+    from hshelm_operator.perception.arena_vision import _extract_hsbox_pick_rates
+
+    plaque_lines = [
+        ("强度", 0.99, (445, 612)),
+        ("选择率", 0.99, (545, 613)),
+        ("T4", 0.99, (445, 650)),
+        ("12.32%", 0.99, (545, 649)),
+        ("强度", 0.99, (726, 613)),
+        ("选择率", 0.99, (827, 613)),
+        ("70.57%", 0.99, (827, 649)),
+        ("强度", 0.99, (1007, 613)),
+        ("选择率", 0.99, (1107, 613)),
+        ("T1", 0.99, (1006, 650)),
+        ("27.96%", 0.99, (1107, 649)),
+    ]
+    rates = _extract_hsbox_pick_rates(plaque_lines)
+    assert rates == {0: 12.32, 1: 70.57, 2: 27.96}
+
+    live_cands = (
+        DraftCandidate(slot=0, card_id="VAC_945", name_zh="派对策划者沃娜"),
+        DraftCandidate(slot=1, card_id="WW_437", name_zh="列车司机杰里"),
+        DraftCandidate(slot=2, card_id="TTN_751", name_zh="永恒之火伊格尼斯"),
+    )
+    dec_pr = strat.decide_draft(
+        DraftObservation(
+            phase="LEGENDARY_PACKAGE_PICK",
+            arena_mode="normal",
+            hero_class="WARLOCK",
+            candidates=live_cands,
+            metadata={"hsbox_pick_rates": rates},
+        )
+    )
+    assert dec_pr.provider_id == "hsbox_dom"
+    assert dec_pr.chosen_slot == 1 and dec_pr.chosen_card_id == "WW_437"
+    assert "70.57%" in dec_pr.reason
+
+    # 6) HsBoxArenaDomClient._parse_active_offer_payload extracts exact CardIDs from cropcard/{CardID}.png
+    offer = HsBoxArenaDomClient._parse_active_offer_payload(
+        {
+            "url": "https://hs-web-embed.lushi.163.com/client-jipaiqi/arena",
+            "loading": False,
+            "cards": [
+                {"idx": 0, "cardId": "VAC_945", "nameZh": "派对策划者沃娜", "costTxt": "6", "rawText": "卡牌强度：T4", "scoreText": "T4", "txtEls": ["点评：组合较差"], "hsScore": "50", "hsStrength": "T4", "hsRecommend": "组合较差", "hsDiscard": 0},
+                {"idx": 1, "cardId": "WW_437", "nameZh": "列车司机杰里", "costTxt": "7", "rawText": "卡牌强度：暂无", "scoreText": "", "txtEls": ["点评：强力返场"], "hsScore": "80", "hsStrength": None, "hsRecommend": "强力返场", "hsDiscard": 0},
+                {"idx": 2, "cardId": "TTN_751", "nameZh": "永恒之火伊格尼斯", "costTxt": "4", "rawText": "卡牌强度：T1", "scoreText": "T1", "txtEls": ["点评：绑定锻造"], "hsScore": "90", "hsStrength": "T1", "hsRecommend": "绑定锻造", "hsDiscard": 0.0685},
+            ],
+        }
+    )
+    assert offer is not None and offer.is_legendary is True
+    assert [c.card_id for c in offer.cards] == ["VAC_945", "WW_437", "TTN_751"]
+
+    # 7) Dual-verification with left-panel `/client-jipaiqi/ai-recommend` (`选择卡牌` & `舍弃卡牌`):
+    p10_cands = (
+        DraftCandidate(slot=0, card_id="BE_085", name_zh="召唤仪式"),
+        DraftCandidate(slot=1, card_id="CORE_EX1_319", name_zh="烈焰小鬼"),
+        DraftCandidate(slot=2, card_id="WORK_021", name_zh="库区守卫"),
+    )
+    dom.ai_rec_payload = {
+        "url": "https://hs-web-embed.lushi.163.com/client-jipaiqi/ai-recommend",
+        "actions": [{"title": "打法参考A", "desc": "选择卡牌", "cards": [{"cardId": "BE_085", "nameZh": "召唤仪式"}]}],
+    }
+    # 7a) Both AI and highest pick-rate agree -> dual-confirmed
+    dec_dual = strat.decide_draft(
+        DraftObservation(
+            phase="CARD_PICK",
+            arena_mode="normal",
+            hero_class="WARLOCK",
+            candidates=p10_cands,
+            metadata={"hsbox_pick_rates": {0: 70.17, 1: 22.4, 2: 30.7}},
+        )
+    )
+    assert dec_dual.chosen_slot == 0 and "双重确认" in dec_dual.reason
+
+    # 7b) Pick-rate plaques missing -> left-panel AI takes over as pure CDP second insurance!
+    dec_ai_only = strat.decide_draft(
+        DraftObservation(phase="CARD_PICK", arena_mode="normal", hero_class="WARLOCK", candidates=p10_cands)
+    )
+    assert dec_ai_only.provider_id == "hsbox_dom"
+    assert dec_ai_only.chosen_slot == 0 and "左侧 AI 推荐" in dec_ai_only.reason
+
+    # 7c) Close pick-rate tie (<= 8% gap): AI breaks tie in favor of slot 0
+    dec_tie = strat.decide_draft(
+        DraftObservation(
+            phase="CARD_PICK",
+            arena_mode="normal",
+            hero_class="WARLOCK",
+            candidates=p10_cands,
+            metadata={"hsbox_pick_rates": {0: 44.0, 1: 49.0, 2: 20.0}},
+        )
+    )
+    assert dec_tie.chosen_slot == 0 and "双保险" in dec_tie.reason
+
+    # 7d) Stale AI card (not in current candidates) is safely ignored
+    dom.ai_rec_payload = {
+        "url": "https://hs-web-embed.lushi.163.com/client-jipaiqi/ai-recommend",
+        "actions": [{"title": "打法参考A", "desc": "选择卡牌", "cards": [{"cardId": "OLD_999", "nameZh": "上一抓旧牌"}]}],
+    }
+    dec_stale = strat.decide_draft(
+        DraftObservation(
+            phase="CARD_PICK",
+            arena_mode="normal",
+            hero_class="WARLOCK",
+            candidates=p10_cands,
+            metadata={"hsbox_pick_rates": {0: 20.0, 1: 60.0, 2: 30.0}},
+        )
+    )
+    assert dec_stale.chosen_slot == 1
+
+    # 7e) Left-panel AI `舍弃卡牌` drives REDRAFT_CUT first
+    dom.ai_rec_payload = {
+        "url": "https://hs-web-embed.lushi.163.com/client-jipaiqi/ai-recommend",
+        "actions": [{"title": "打法参考A", "desc": "舍弃卡牌", "cards": [{"cardId": "C1", "nameZh": "强牌"}]}],
+    }
+    dec_ai_cut = strat.decide_draft(
+        DraftObservation(phase="REDRAFT_CUT", arena_mode="underground", candidates=cut_cands, redraft_cuts_remaining=1)
+    )
+    assert dec_ai_cut.chosen_slot == 0 and "左侧AI舍弃推荐" in dec_ai_cut.reason
+
+
+def test_hsbox_dom_fast_path_skips_full_ocr_and_keeps_plaques_steady(tmp_path: Path) -> None:
+    """Windows HSBox DOM mid-draft fast-path: skips full-frame OCR via narrow pick-rate strip,
+    confirms Frame 2 in pure DOM without a 2nd OCR, keeps top plaques visible across card flips,
+    clears cleanly after Pick 30, and falls back to full OCR if pick-rate plaques disappear."""
+    from hshelm_strategies.arena.hsbox_draft import (
+        HsBoxActiveOffer,
+        HsBoxAiDraftRec,
+        HsBoxArenaDomClient,
+        HsBoxArenaDraftStrategy,
+        HsBoxCardRec,
+    )
+
+    class _MockDom(HsBoxArenaDomClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.offer_idx = 0
+            self.offers = [
+                HsBoxActiveOffer(
+                    cards=(
+                        HsBoxCardRec(card_id="C_A", name_zh="甲卡", score=55.0, from_dom_panel=True),
+                        HsBoxCardRec(card_id="C_B", name_zh="乙卡", score=65.0, from_dom_panel=True),
+                        HsBoxCardRec(card_id="C_C", name_zh="丙卡", score=70.0, from_dom_panel=True),
+                    ),
+                    is_legendary=False,
+                ),
+                HsBoxActiveOffer(
+                    cards=(
+                        HsBoxCardRec(card_id="C_D", name_zh="丁卡", score=60.0, from_dom_panel=True),
+                        HsBoxCardRec(card_id="C_E", name_zh="戊卡", score=80.0, from_dom_panel=True),
+                        HsBoxCardRec(card_id="C_F", name_zh="己卡", score=50.0, from_dom_panel=True),
+                    ),
+                    is_legendary=False,
+                ),
+            ]
+
+        def read_active_offer(self) -> Optional[HsBoxActiveOffer]:
+            return self.offers[self.offer_idx]
+
+        def read_card_recommendations(self, candidates: tuple[DraftCandidate, ...], *, is_cut: bool = False) -> dict[int, HsBoxCardRec]:
+            offer = self.offers[self.offer_idx]
+            return {idx: rec for idx, rec in enumerate(offer.cards)}
+
+        def read_ai_draft_recommendation(self) -> Optional[HsBoxAiDraftRec]:
+            if self.offer_idx == 0:
+                return HsBoxAiDraftRec(action="choose", cards=(("C_C", "丙卡"),))
+            return HsBoxAiDraftRec(action="choose", cards=(("C_E", "戊卡"),))
+
+    class _MockPerceiver:
+        def __init__(self) -> None:
+            self.fast_calls = 0
+            self.full_calls = 0
+            self.rates_to_return: dict[int, float] = {0: 21.0, 1: 32.0, 2: 64.5}
+
+        def _is_paddle_ocr(self) -> bool:
+            return True
+
+        def extract_hsbox_pick_rates_fast(self, frame_bgr: Any) -> dict[int, float]:
+            self.fast_calls += 1
+            return dict(self.rates_to_return)
+
+        def inspect_frame(self, frame_bgr: Any, **kwargs: Any) -> ArenaScreenPerception:
+            self.full_calls += 1
+            return ArenaScreenPerception(screen="unknown")
+
+    class _MockTracker:
+        def __init__(self) -> None:
+            self.draft_mode = "DRAFTING"
+            self.drafted_count = 10
+            self.pick_seq = 10
+
+        def sync(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+        def snapshot(self) -> dict[str, Any]:
+            return {
+                "hero_class": "WARLOCK",
+                "draft_mode": self.draft_mode,
+                "drafted_count": self.drafted_count,
+                "drafted_cards": ["C_X"] * self.drafted_count,
+                "wins": 0,
+                "losses": 0,
+                "pick_seq": self.pick_seq,
+            }
+
+        def record_optimistic_pick(self, *args: Any, **kwargs: Any) -> None:
+            self.drafted_count += 1
+            self.pick_seq += 1
+
+    dom = _MockDom()
+    strat = HsBoxArenaDraftStrategy(dom_client=dom)
+    perc_mock = _MockPerceiver()
+    tracker = _MockTracker()
+    runner = ArenaAutomationRunner(
+        ArenaRunConfig(arena_mode="normal", draft_source="hsbox", auto_battle=False, stability_frames=2),
+        strategy=strat,
+        perceiver=perc_mock,  # type: ignore[arg-type]
+        log_tracker=tracker,  # type: ignore[arg-type]
+        capture_fn=lambda: (np.zeros((1080, 1920, 3), dtype=np.uint8), None),
+        click_fn=lambda x, y: True,
+        sleep_fn=lambda _s: None,
+    )
+    runner._set_stage("card_pick", "选牌中")
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    snap = tracker.snapshot()
+
+    # Frame 1: fast-path runs narrow strip ONCE (0 full-frame OCRs!)
+    p1 = runner._try_hsbox_dom_card_pick_fast_path(frame, snap, hero_pending=False, awaiting_manual_entry=False)
+    assert p1 is not None and p1.screen == "card_pick" and p1.extra.get("hsbox_fast_path") is True
+    assert perc_mock.fast_calls == 1 and perc_mock.full_calls == 0
+    dec1 = runner._evaluate_candidates("CARD_PICK", p1.candidates, snap, extra=p1.extra)
+    assert dec1.chosen_slot == 2 and "双重确认" in dec1.reason
+    sig1 = ("CARD_PICK", tuple(c.card_id for c in p1.candidates))
+    assert runner._confirm_candidate_stability(sig1) is False
+
+    # Frame 2: same 3 cards in DOM -> ZERO additional OCR calls!
+    p2 = runner._try_hsbox_dom_card_pick_fast_path(frame, snap, hero_pending=False, awaiting_manual_entry=False)
+    assert p2 is not None and perc_mock.fast_calls == 1 and perc_mock.full_calls == 0
+    assert runner._confirm_candidate_stability(sig1) is True
+
+    # Transition: Arena.log pick_seq advances early on step 0, DOM flips on step 2 -> plaques STAY visible (no blink!)
+    step_ctr = {"n": 0}
+
+    def _step_sleep(_sec: float) -> None:
+        step_ctr["n"] += 1
+        if step_ctr["n"] == 1:
+            tracker.pick_seq = 11
+            tracker.drafted_count = 11
+        elif step_ctr["n"] == 2:
+            dom.offer_idx = 1
+
+    runner._raw_sleep_fn = _step_sleep
+    runner._wait_for_pick_advance(
+        prev_pick_seq=10,
+        prev_sig=sig1,
+        chosen_cand=p1.candidates[2],
+        is_hero=False,
+    )
+    assert dom.offer_idx == 1
+    assert runner.snapshot()["draft_visible"] is True
+
+    # Safety gate: if pick-rate plaques disappear (e.g. Esc menu), fast-path returns None -> full safety OCR runs
+    runner._reset_stability()
+    perc_mock.rates_to_return = {}
+    p_blocked = runner._try_hsbox_dom_card_pick_fast_path(frame, tracker.snapshot(), hero_pending=False, awaiting_manual_entry=False)
+    assert p_blocked is None
+
+    # Pick 30 completion clears top plaques cleanly (sidebar kept for Ready-Up transition)
+    tracker.drafted_count = 30
+    tracker.draft_mode = "ACTIVE_DRAFT_DECK"
+    tracker.pick_seq = 30
+    runner._raw_sleep_fn = lambda _s: None
+    runner._wait_for_pick_advance(
+        prev_pick_seq=29,
+        prev_sig=("CARD_PICK", ("C_D", "C_E", "C_F")),
+        chosen_cand=p1.candidates[0],
+        is_hero=False,
+    )
+    assert runner.snapshot()["draft_visible"] is False
 
 

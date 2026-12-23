@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-MIT-licensed canonical protocol package shared by `hshelm-operator`, `hshelm-strategies`, `hshelm-sim-pilot`, `hshelm-strategy-template`, and the HearthStoneHelm desktop client.
+MIT-licensed canonical protocol package shared by `hshelm-operator`, `hshelm-strategies`, `hshelm-sim-pilot`, `hshelm-strategy-template`, and the HearthPilot-Client desktop client.
 
 ## Core Contracts
 

@@ -75,6 +75,64 @@ _STARTUP_SPLASH_KWS: tuple[str, ...] = (
     "正在登录",
 )
 _SPLASH_START_KWS: tuple[str, ...] = ("点击开始", "點擊開始", "clicktostart", "taptostart")
+_REWARD_EXPLICIT_KWS: tuple[str, ...] = (
+    "点击领取",
+    "领取奖励",
+    "完成竞技",
+    "最终奖励",
+    "打开宝箱",
+    "开启宝箱",
+    "点击打开",
+    "点击开启",
+    "奖励宝箱",
+    "竞技场奖励",
+    "本次竞技",
+    "本轮竞技",
+)
+_REWARD_LOG_EVIDENCE_KWS: tuple[str, ...] = (
+    "领取",
+    "完成",
+    "打开",
+    "开启",
+    "宝箱",
+    "钥匙",
+    "奥术之尘",
+    "卡牌包",
+    "卡包",
+    "旅店通票",
+    "通票",
+)
+_REWARD_SHOP_VETO_KWS: tuple[str, ...] = (
+    "符文石",
+    "宝珠",
+    "购买",
+    "支付",
+    "充值",
+    "礼包",
+    "合集",
+    "战令",
+    "人民币",
+    "现金",
+    "￥",
+    "¥",
+    "$",
+    "入场",
+    "获取更多",
+    "獲取更多",
+    "切换模式",
+    "欢迎来到竞技模式",
+    "欢迎来到竟技模式",
+    "最佳奖励",
+    "5胜或2负",
+    "150金币",
+    "300金币",
+    "扣费",
+    "消耗",
+    "使用1张",
+    "使用2张",
+)
+_REWARD_DONE_LABELS: tuple[str, ...] = ("完成", "领取", "点击领取", "领取奖励", "确定", "继续")
+_REWARD_CHEST_OPEN_KWS: tuple[str, ...] = ("打开宝箱", "开启宝箱", "点击打开", "点击开启")
 
 
 @dataclass(frozen=True)
@@ -125,6 +183,105 @@ def _dedupe_points(pts: list[tuple[int, int]], radius: float = 44.0) -> list[tup
     return out
 
 
+_HSBOX_PLAQUE_SLOTS: tuple[tuple[int, int], ...] = (
+    (380, 650),
+    (650, 930),
+    (930, 1220),
+)
+_PERCENT_RE = re.compile(r"(\d{1,3}(?:\.\d{1,2})?)\s*%")
+
+
+def _extract_hsbox_pick_rates(
+    lines: list[tuple[str, float, tuple[int, int]]],
+) -> dict[int, float]:
+    """Extract NetEase HSBox on-screen `选择率` percentages under the 3 Arena draft cards (1920x1080)."""
+    has_header = any(
+        380 <= pt[0] <= 1220
+        and 520 <= pt[1] <= 750
+        and any(k in _compact(t) for k in ("选择率", "选取率", "選擇率", "强度", "強度", "评分", "評分"))
+        for t, _c, pt in lines
+    )
+    pct_hits: list[tuple[int, float, int]] = []
+    for txt, conf, (cx, cy) in lines:
+        if conf < 0.45 or not (380 <= cx <= 1220 and 550 <= cy <= 780):
+            continue
+        m = _PERCENT_RE.search(_compact(txt))
+        if not m:
+            continue
+        try:
+            val = float(m.group(1))
+        except ValueError:
+            continue
+        if not (0.0 <= val <= 100.0):
+            continue
+        slot: Optional[int] = None
+        for idx, (x0, x1) in enumerate(_HSBOX_PLAQUE_SLOTS):
+            if x0 <= cx < x1:
+                slot = idx
+                break
+        if slot is not None:
+            pct_hits.append((slot, val, cy))
+
+    if not pct_hits:
+        return {}
+    if not has_header:
+        # Without header confirmation, require at least 2 distinct horizontally aligned plaques (within 32px in Y)
+        if len({s for s, _, _ in pct_hits}) < 2:
+            return {}
+        ys = [y for _, _, y in pct_hits]
+        if max(ys) - min(ys) > 32:
+            return {}
+
+    out: dict[int, float] = {}
+    for slot, val, _cy in pct_hits:
+        if slot not in out:
+            out[slot] = val
+    return out
+
+
+def _strip_own_overlay_lines(
+    lines: list[tuple[str, float, tuple[int, int]]],
+) -> list[tuple[str, float, tuple[int, int]]]:
+    """Strip OCR lines belonging to our own HearthPilot-Client sidebar or HSBox's left-side floating widget."""
+    def _is_own_header(text: str) -> bool:
+        c = _compact(text).lower()
+        return (
+            c == "hpc"
+            or c.startswith(("hpc实测", "hpc只读", "hpc待机", "hpc本局"))
+            or "hearthpilot" in c
+            or "炉石星舵" in c
+            or "星舵" in c
+        )
+
+    has_right_sidebar = any(
+        _is_own_header(t) and pt[0] >= 1540 and pt[1] <= 120
+        for t, _c, pt in lines
+    )
+    has_left_sidebar = any(
+        _is_own_header(t) and pt[0] <= 380 and pt[1] <= 120
+        for t, _c, pt in lines
+    )
+    has_hsbox_left_widget = any(
+        pt[0] <= 340
+        and any(
+            k in _compact(t)
+            for k in ("切换外置", "网易炉石", "竞技场模式环境", "选卡指南", "热度最高", "职业占比")
+        )
+        for t, _c, pt in lines
+    )
+    if not has_right_sidebar and not has_left_sidebar and not has_hsbox_left_widget:
+        return lines
+    return [
+        item
+        for item in lines
+        if not (
+            (has_right_sidebar and item[2][0] >= 1560 and item[2][1] <= 560)
+            or (has_left_sidebar and item[2][0] <= 360 and item[2][1] <= 560)
+            or (has_hsbox_left_widget and item[2][0] <= 325)
+        )
+    ]
+
+
 class ArenaVisionPerceiver:
     """Cross-platform Arena screen classifier and 3-slot card/hero OCR recognizer."""
 
@@ -145,10 +302,14 @@ class ArenaVisionPerceiver:
 
     def _get_ocr(self) -> Any:
         if self._ocr_backend is None:
-            from hshelm_strategies.hsbox.ocr.paddle_adapter import PaddleOcrAdapter
+            from hshelm_strategies.hsbox.ocr.paddle_adapter import get_shared_ocr_adapter
 
-            self._ocr_backend = PaddleOcrAdapter()
+            self._ocr_backend = get_shared_ocr_adapter()
         return self._ocr_backend
+
+    def _is_paddle_ocr(self) -> bool:
+        ocr = self._get_ocr()
+        return (not getattr(ocr, "_use_apple_vision", False)) and getattr(ocr, "name", "") == "paddleocr"
 
     def warmup_async(self) -> None:
         ocr = self._get_ocr()
@@ -164,7 +325,8 @@ class ArenaVisionPerceiver:
         from hshelm_operator.actuator import battle_entry
 
         ref = battle_entry.to_reference(frame)
-        lines = self._recognize_roi(ref, (350, 45, 1830, 1000), tag="arena_sidebar")
+        sidebar_scale = 0.75 if self._is_paddle_ocr() else 1.0
+        lines = self._recognize_roi(ref, (350, 45, 1830, 1000), scale=sidebar_scale, tag="arena_sidebar")
         upper = [_compact(text) for text, confidence, (_, y) in lines if confidence >= 0.45 and y < 315]
         if any(text in ("竞技模式", "切换模式", "普通竞技场", "地下竞技场") for text in upper):
             if any("通票" in _compact(text) and confidence >= 0.45 and x >= 1320
@@ -207,7 +369,8 @@ class ArenaVisionPerceiver:
         if eff_scale != 1.0:
             import cv2
 
-            crop = cv2.resize(crop, None, fx=eff_scale, fy=eff_scale, interpolation=cv2.INTER_CUBIC)
+            interp = cv2.INTER_AREA if eff_scale < 1.0 else cv2.INTER_CUBIC
+            crop = cv2.resize(crop, None, fx=eff_scale, fy=eff_scale, interpolation=interp)
         evidence = self._get_ocr().recognize(crop, f"{tag}", tag)
         out: list[tuple[str, float, tuple[int, int]]] = []
         for ln in getattr(evidence, "lines", ()) or ():
@@ -463,7 +626,10 @@ class ArenaVisionPerceiver:
             return None, "zero_tickets", None, "检测到当前账号 0 张旅店通票"
 
         # 2) Existing Tavern Ticket Entry / Post-Purchase Claim Toast
-        if not has_money_or_shop and not has_hero_pick_heading:
+        has_ready_deck_landmarks = any(
+            k in pay_text for k in ("做好准备", "查看套牌", "当前奖励等级", "30/30")
+        )
+        if not has_money_or_shop and not has_hero_pick_heading and not has_ready_deck_landmarks:
             count = 2 if target_mode == "underground" else 1
             explicit_btns = {
                 f"使用{count}张旅店通票",
@@ -565,6 +731,16 @@ class ArenaVisionPerceiver:
 
         return None, "blocked", None, "识别到竞技场入场或支付提示"
 
+    def extract_hsbox_pick_rates_fast(self, frame_bgr: Any) -> dict[int, float]:
+        """Fast narrow-strip OCR (~0.5s) solely for HSBox `选择率` plaques under the 3 draft cards."""
+        from hshelm_operator.actuator import battle_entry
+
+        ref = battle_entry.to_reference(frame_bgr)
+        if ref is None:
+            return {}
+        plaque_lines = self._recognize_roi(ref, (380, 575, 1210, 725), scale=1.0, tag="hsbox_pickrate")
+        return _extract_hsbox_pick_rates(plaque_lines)
+
     def inspect_frame(
         self,
         frame_bgr: Any,
@@ -576,6 +752,8 @@ class ArenaVisionPerceiver:
         pool_ids: Optional[frozenset[str]] = None,
         package_lookup: Optional[Callable[[str], tuple[str, ...]]] = None,
         ticket_flow_state: str = "",
+        in_rewards_flow: bool = False,
+        skip_card_repair: bool = False,
     ) -> ArenaScreenPerception:
         """Classify the current 1920x1080 Hearthstone frame and resolve actionable points/candidates."""
         from hshelm_operator.actuator import battle_entry
@@ -586,13 +764,153 @@ class ArenaVisionPerceiver:
 
         # 1) Fast template check for Main Menu ("传统对战")
         menu_info = battle_entry.identify(ref)
-        lines = self._recognize_roi(ref, (180, 60, 1820, 1020), scale=1.0, tag="arena_full")
+        menu_trad_visible = bool((menu_info.get("traditional") or {}).get("visible"))
+        is_paddle = self._is_paddle_ocr()
+        if is_paddle and menu_info.get("state") == "main_menu" and menu_trad_visible:
+            # Main Menu verified by template NCC: only scan the centered scroll menu
+            # (4x smaller than full frame -> ~1s instead of ~6s on Windows CPU PaddleOCR,
+            # and completely avoids right-hand overlays).
+            lines = self._recognize_roi(ref, (520, 200, 1400, 820), scale=0.85, tag="arena_main_menu")
+        elif is_paddle:
+            # Windows CPU PaddleOCR: shave off x>1660 (HSBox Deck Tracker panel) unless we're in
+            # 35-cut-5 deck editing, extend bottom to y=1072 so post-game "点击继续" (y~1008..1050)
+            # is never clipped off, and scale to ~960px wide (matching DBNet det_limit_side_len).
+            need_far_right = draft_mode_log == "EDITING_DECK" or drafted_count > 30
+            right_edge = 1820 if need_far_right else 1660
+            lines = self._recognize_roi(ref, (250, 60, right_edge, 1072), scale=0.65, tag="arena_full")
+        else:
+            lines = self._recognize_roi(ref, (180, 60, 1820, 1072), scale=1.0, tag="arena_full")
+        lines = _strip_own_overlay_lines(lines)
         raw_texts = tuple(txt for txt, _, _ in lines)
         joined = " ".join(_compact(t) for t in raw_texts)
 
+        # Ready-Up Screen (already drafted 30-card deck ready to queue!):
+        # Check BEFORE ticket_entry so a Ready-Up screen whose reward preview / HSBox panel
+        # mentions "旅店通票" or "金币" NEVER gets misclassified as a ticket-purchase screen.
+        # Strict veto: any shop/payment/Runestone modal keyword still routes to ticket_entry.
+        pay_joined = joined.replace("免票入场", "")
+        has_shop_modal_kw = any(
+            k in pay_joined.lower()
+            for k in (
+                "符文石",
+                "宝珠",
+                "购买",
+                "支付",
+                "充值",
+                "礼包",
+                "合集",
+                "战令",
+                "人民币",
+                "现金",
+                "￥",
+                "¥",
+                "$",
+                "150金币",
+                "300金币",
+                "扣费",
+            )
+        )
+        has_ready_evidence = (
+            "30/30" in joined
+            or ("做好准备" in joined and any(k in joined for k in ("胜场", "查看套牌", "当前奖励等级", "失败", "放弃")))
+            or (
+                draft_mode_log == "ACTIVE_DRAFT_DECK"
+                and any(k in joined for k in ("做好准备", "胜场", "查看套牌", "当前奖励等级", "放弃"))
+            )
+        )
+        if (
+            has_ready_evidence
+            and not has_shop_modal_kw
+            and menu_info.get("state") != "deck_select"
+            and "选择套牌" not in joined
+            and draft_mode_log != "REDRAFTING"
+            and "选择英雄" not in joined
+            and "选一张" not in joined
+            and "选择一张" not in joined
+        ):
+            ready_start_pt: Optional[tuple[int, int]] = None
+            for text, _, pt in lines:
+                if _strip_edge_symbols(text) in ("开始", "開始", "开始对战", "Play") and pt[1] >= 720 and pt[0] >= 720:
+                    ready_start_pt = pt
+                    break
+            if ready_start_pt is None and is_paddle:
+                # Targeted tiny zoom-in on CN Ready-Up bottom-right "开始" button (<200ms)
+                btn_lines = self._recognize_roi(ref, (1320, 720, 1640, 960), scale=1.5, tag="arena_ready_btn")
+                for text, _, pt in btn_lines:
+                    if _strip_edge_symbols(text) in ("开始", "開始", "开始对战", "Play") and pt[1] >= 720 and pt[0] >= 720:
+                        ready_start_pt = pt
+                        break
+            if ready_start_pt is not None:
+                return ArenaScreenPerception(
+                    screen="ready_up",
+                    draft_phase="READY_UP",
+                    action_point=ready_start_pt,
+                    raw_lines=raw_texts,
+                    note="识别到竞技场备战界面（套牌已就绪，可点击开始对战）",
+                )
+
+        # Rewards / Run Complete Screen: check BEFORE ticket_entry so opening a reward chest
+        # that grants Gold ("55金币") or a Tavern Ticket ("旅店通票") is never misclassified
+        # as a shop/ticket payment prompt! Any shop/entry/Runestone keyword strictly vetoes this branch.
+        has_shop_veto = any(k in pay_joined.lower() for k in _REWARD_SHOP_VETO_KWS)
+        not_draft_or_ready = (
+            "选择英雄" not in joined
+            and "选一张" not in joined
+            and "选择一张" not in joined
+            and "30/30" not in joined
+            and "做好准备" not in joined
+            and "当前奖励等级" not in joined
+        )
+        has_explicit_reward = any(k in joined for k in _REWARD_EXPLICIT_KWS)
+        has_log_reward = (
+            (draft_mode_log == "IN_REWARDS" or in_rewards_flow)
+            and (
+                any(k in joined for k in _REWARD_LOG_EVIDENCE_KWS)
+                or bool(re.search(r"\d+\s*金币", pay_joined))
+                or bool(re.search(r"x\s*\d+", pay_joined.lower()))
+            )
+        )
+        if not_draft_or_ready and not has_shop_veto and (has_explicit_reward or has_log_reward):
+            done_pt: Optional[tuple[int, int]] = None
+            chest_pt: Optional[tuple[int, int]] = None
+            for txt, _conf, pt in lines:
+                stripped = _strip_edge_symbols(txt)
+                if (
+                    540 <= pt[0] <= 1380
+                    and 420 <= pt[1] <= 980
+                    and stripped in _REWARD_DONE_LABELS
+                ):
+                    done_pt = pt
+                    break
+                if (
+                    480 <= pt[0] <= 1440
+                    and 240 <= pt[1] <= 920
+                    and any(k in _compact(txt) for k in _REWARD_CHEST_OPEN_KWS)
+                ):
+                    chest_pt = (960, 540)
+            if done_pt is not None:
+                reward_action = "click_done"
+                act_pt = done_pt
+                r_note = "识别到竞技场奖励结算「完成/领取」按钮"
+            elif chest_pt is not None:
+                reward_action = "open_chest"
+                act_pt = chest_pt
+                r_note = "识别到竞技场奖励宝箱，准备点击开启"
+            else:
+                reward_action = "open_boxes"
+                act_pt = (960, 540)
+                r_note = "识别到竞技场奖励界面，准备点击开启宝箱与奖励包"
+            return ArenaScreenPerception(
+                screen="rewards",
+                draft_phase="REWARDS",
+                action_point=act_pt,
+                raw_lines=raw_texts,
+                extra={"reward_action": reward_action},
+                note=r_note,
+            )
+
         # Payment evidence always vetoes background buttons, including generic modals.
         # Strip collectible card name "免票入场" (DMF_113) so drafting it never false-triggers ticket_entry.
-        pay_joined = joined.replace("免票入场", "")
         money = any(k in pay_joined for k in ("金币", "符文石", "购买", "支付", "充值"))
         if money or any(k in pay_joined for k in ("通票", "门票", "通行证", "入场", "扣费")):
             act_pt, ticket_act, gold_cost, ticket_note = self._resolve_ticket_action_from_lines(
@@ -606,7 +924,8 @@ class ArenaVisionPerceiver:
                 and ticket_act in ("blocked", "zero_tickets")
                 and any(k in pay_joined for k in ("通票", "入场", "购买", "金币"))
             ):
-                sub_lines = self._recognize_roi(ref, (440, 260, 1780, 980), scale=1.8, tag="arena_ticket_roi")
+                ticket_scale = 1.25 if is_paddle else 1.8
+                sub_lines = self._recognize_roi(ref, (440, 260, 1780, 980), scale=ticket_scale, tag="arena_ticket_roi")
                 if sub_lines:
                     seen_keys = {(_compact(t), pt[0] // 16, pt[1] // 16) for t, _c, pt in lines}
                     merged = list(lines)
@@ -633,16 +952,38 @@ class ArenaVisionPerceiver:
                 extra={"ticket_action": ticket_act, "gold_cost": gold_cost},
             )
 
+        # Centered Main Menu scroll bounds (excludes right-side overlay sidebar x>=1580 and top headers)
+        def _in_main_menu_scroll(pt: tuple[int, int]) -> bool:
+            return 560 <= pt[0] <= 1360 and 220 <= pt[1] <= 780
+
+        menu_center_labels = [
+            _strip_edge_symbols(t)
+            for t, _c, pt in lines
+            if _in_main_menu_scroll(pt) and len(_strip_edge_symbols(t)) <= 8
+        ]
+        menu_center_joined = " ".join(menu_center_labels)
+
         # Startup / loading / CN health-advisory splash screen (must run BEFORE deck_select, because
         # "点击开始" contains "开始" and dark wooden tavern doors can trigger battle_entry's deck-slot heuristic).
+        # Require centered lower-half bounds & concise label so overlay logs like 「点击「点击开始」」 at x~1700 never match.
         has_splash_text = any(k in joined for k in _STARTUP_SPLASH_KWS)
         splash_start_pt: Optional[tuple[int, int]] = None
         for txt, conf, pt in lines:
             ct_low = _compact(txt).lower()
-            if conf >= 0.45 and any(k in ct_low for k in _SPLASH_START_KWS):
+            stripped_low = _strip_edge_symbols(txt).lower()
+            if (
+                conf >= 0.45
+                and 520 <= pt[0] <= 1400
+                and 620 <= pt[1] <= 1020
+                and len(ct_low) <= 14
+                and any(
+                    stripped_low == k or ct_low == k or (len(stripped_low) <= 8 and k in stripped_low)
+                    for k in _SPLASH_START_KWS
+                )
+            ):
                 splash_start_pt = pt
                 break
-        if (has_splash_text or splash_start_pt is not None) and "传统对战" not in joined and "竞技模式" not in joined:
+        if (has_splash_text or splash_start_pt is not None) and "传统对战" not in menu_center_joined and "竞技模式" not in menu_center_joined:
             if splash_start_pt is not None:
                 return ArenaScreenPerception(
                     screen="loading",
@@ -679,25 +1020,32 @@ class ArenaVisionPerceiver:
                 if _compact(text) in ("确认", "确定"):
                     return ArenaScreenPerception(screen="unknown", raw_lines=raw_texts, note="等待手动处理确认框")
 
-        # Main Menu detection (either verified template/OCR "传统对战" OR OCR sees "传统对战" + sibling menu button)
-        menu_trad_visible = bool((menu_info.get("traditional") or {}).get("visible"))
-        ocr_main_menu = "传统对战" in joined and any(
-            k in joined for k in ("竞技模式", "酒馆战棋", "其他模式", "其它模式", "乱斗模式")
+        # Main Menu detection: restrict button coordinates & exact labels to the centered tavern scroll
+        # so top-right sidebar text (e.g. "普通竞技场" / "点击「竞技模式」" at x~1660, y~92) can NEVER hijack clicks.
+        ocr_main_menu = "传统对战" in menu_center_joined and any(
+            k in menu_center_joined for k in ("竞技模式", "酒馆战棋", "其他模式", "其它模式", "乱斗模式")
         )
         if (menu_info.get("state") == "main_menu" and menu_trad_visible) or ocr_main_menu:
-            arena_pt = MAIN_MENU_ARENA_POINT
+            arena_pt: Optional[tuple[int, int]] = None
             other_pt: Optional[tuple[int, int]] = None
             for txt, _conf, pt in lines:
-                ct = _compact(txt)
-                if "竞技模式" in ct or "竞技场" in ct:
+                if not _in_main_menu_scroll(pt):
+                    continue
+                stripped = _strip_edge_symbols(txt)
+                if stripped in ("竞技模式", "竞技场", "競技模式", "競技場"):
                     arena_pt = pt
                     break
-                if "其他模式" in ct or "其它模式" in ct:
+                if stripped in ("其他模式", "其它模式"):
                     other_pt = pt
+            resolved_pt = (
+                arena_pt
+                if arena_pt is not None
+                else (MAIN_MENU_ARENA_POINT if menu_trad_visible else (other_pt or MAIN_MENU_ARENA_POINT))
+            )
             return ArenaScreenPerception(
                 screen="main_menu",
                 draft_phase="LOBBY",
-                action_point=arena_pt if ("竞技模式" in joined or menu_trad_visible) else (other_pt or arena_pt),
+                action_point=resolved_pt,
                 raw_lines=raw_texts,
                 note="识别到主菜单，准备进入竞技模式",
             )
@@ -705,7 +1053,11 @@ class ArenaVisionPerceiver:
         # "其他模式" submenu where "竞技模式" is listed
         if ("竞技模式" in joined) and ("选择模式" in joined or "乱斗" in joined or "练习" in joined):
             for txt, _conf, pt in lines:
-                if "竞技模式" in _compact(txt):
+                if (
+                    420 <= pt[0] <= 1500
+                    and 180 <= pt[1] <= 860
+                    and _strip_edge_symbols(txt) in ("竞技模式", "竞技场", "競技模式", "競技場")
+                ):
                     return ArenaScreenPerception(
                         screen="main_menu",
                         draft_phase="LOBBY",
@@ -726,33 +1078,11 @@ class ArenaVisionPerceiver:
             )
             for text, _, pt in lines:
                 ct = _compact(text)
-                if ct in wanted_labels and pt[1] < 850:
+                if ct in wanted_labels and 320 <= pt[0] <= 1560 and 160 <= pt[1] < 850:
                     return ArenaScreenPerception(
                         screen="mode_select", draft_phase="LOBBY", action_point=pt,
                         raw_lines=raw_texts, note=f"选择{wanted}竞技场",
                     )
-
-        # 5) Rewards / Run Complete Screen (exclude bare "战利品" so CORE_EX1_096 "战利品贮藏者" never false-triggers!)
-        if (
-            "选择英雄" not in joined
-            and "选一张" not in joined
-            and (
-                any(k in joined for k in ("点击领取", "完成竞技", "最终奖励", "领取奖励"))
-                or (draft_mode_log == "IN_REWARDS" and "领取" in joined)
-            )
-        ):
-            done_pt: Optional[tuple[int, int]] = None
-            for txt, _conf, pt in lines:
-                if any(k in _compact(txt) for k in ("领取", "完成", "确定", "继续")):
-                    done_pt = pt
-                    break
-            return ArenaScreenPerception(
-                screen="rewards",
-                draft_phase="REWARDS",
-                action_point=done_pt or (960, 860),
-                raw_lines=raw_texts,
-                note="识别到竞技场奖励结算界面",
-            )
 
         # 6) Underground Post-Loss Redraft Deck Edit (35 cut 5)
         if (
@@ -839,6 +1169,37 @@ class ArenaVisionPerceiver:
                     break
         eff_drafted_count = max(drafted_count, detected_drafted_count)
 
+        # Post-game victory / defeat / XP / quest "点击继续" screen (y~1008..1050 in 1920x1080):
+        # Classify explicitly so both `_dismiss_post_game_to_arena()` AND the main loop can advance
+        # back to Arena Ready-Up / Rewards (including after resuming automation mid-settlement).
+        if not has_shop_modal_kw and not is_arena_draft_heading and not has_ready_evidence:
+            has_postgame_continue = any(
+                420 <= pt[0] <= 1500
+                and pt[1] >= 720
+                and any(
+                    k in _compact(t).lower()
+                    for k in ("点击继续", "點擊繼續", "点击屏幕", "点击任意", "任意位置", "点按任意", "clicktocontinue", "taptocontinue")
+                )
+                for t, _c, pt in lines
+            )
+            has_postgame_banner = any(
+                420 <= pt[0] <= 1500
+                and 180 <= pt[1] <= 860
+                and any(
+                    k in _compact(t)
+                    for k in ("战败", "戰敗", "胜利", "勝利", "平局", "任务完成", "奖励路线", "等级提升")
+                )
+                for t, _c, pt in lines
+            )
+            if has_postgame_continue or has_postgame_banner:
+                return ArenaScreenPerception(
+                    screen="post_game",
+                    draft_phase="POST_GAME",
+                    action_point=(960, 650),
+                    raw_lines=raw_texts,
+                    note="识别到对局结算界面「点击继续」，点击推进返回竞技场…",
+                )
+
         # 8) Hero Pick (3 Heroes)
         if "选择英雄" in joined or (not eff_hero_class and eff_drafted_count == 0):
             hero_cands = self._extract_three_hero_candidates(ref, lines)
@@ -852,6 +1213,32 @@ class ArenaVisionPerceiver:
                 )
 
         # 9) Card Pick / Legendary Package Group Pick (3 Cards)
+        # Skip 3-card OCR repair passes when Arena.log confirms we already have an active 30-card deck
+        # and there is no draft heading (prevents wasting ~6s scanning post-game battle boards).
+        if draft_mode_log == "ACTIVE_DRAFT_DECK" and not is_arena_draft_heading:
+            return ArenaScreenPerception(
+                screen="unknown",
+                raw_lines=raw_texts,
+                note="已有完整套牌，等待返回竞技场备战界面…",
+            )
+        hsbox_pick_rates = _extract_hsbox_pick_rates(lines)
+        if (
+            is_paddle
+            and len(hsbox_pick_rates) < 3
+            and (
+                is_arena_draft_heading
+                or draft_mode_log in ("DRAFTING", "REDRAFTING")
+                or any(k in joined for k in ("选择率", "选取率", "传说团队", "构筑套牌"))
+            )
+            and not has_shop_modal_kw
+            and not has_ready_evidence
+            and "选择英雄" not in joined
+        ):
+            plaque_lines = self._recognize_roi(ref, (380, 575, 1210, 725), scale=1.0, tag="hsbox_pickrate")
+            plaque_rates = _extract_hsbox_pick_rates(plaque_lines)
+            if len(plaque_rates) > len(hsbox_pick_rates):
+                hsbox_pick_rates = plaque_rates
+
         card_cands = self._extract_three_card_candidates(
             ref,
             lines,
@@ -859,7 +1246,7 @@ class ArenaVisionPerceiver:
             drafted_count=eff_drafted_count,
             pool_ids=pool_ids,
             package_lookup=package_lookup,
-            allow_repair_pass=True,
+            allow_repair_pass=not skip_card_repair,
             is_draft_hint=is_arena_draft_heading,
         )
         if len(card_cands) == 3:
@@ -882,6 +1269,8 @@ class ArenaVisionPerceiver:
                 extra_meta["detected_hero_class"] = detected_hero_class
             if detected_drafted_count > 0:
                 extra_meta["detected_drafted_count"] = detected_drafted_count
+            if hsbox_pick_rates:
+                extra_meta["hsbox_pick_rates"] = hsbox_pick_rates
             return ArenaScreenPerception(
                 screen=scr,
                 draft_phase=phase,
@@ -891,9 +1280,13 @@ class ArenaVisionPerceiver:
                 note=f"识别到{'传说组合包' if is_legendary_group else '卡牌'}三选一（{' / '.join(c.name_zh for c in card_cands)}）",
             )
 
+        unknown_extra: dict[str, Any] = {}
+        if hsbox_pick_rates:
+            unknown_extra["hsbox_pick_rates"] = hsbox_pick_rates
         return ArenaScreenPerception(
             screen="unknown",
             raw_lines=raw_texts,
+            extra=unknown_extra,
             note=f"暂未匹配明确竞技场阶段（已识别 {len(card_cands)}/3 张候选卡）",
         )
 
@@ -1007,8 +1400,14 @@ class ArenaVisionPerceiver:
                     avg_x = int(round(sum(item[1] for item in body_items) / len(body_items)))
                     main_hits[slot] = (hit, (avg_x, 425))
 
-        # Pass 2: targeted 2x upscaled ROI repair on any missing slot
-        if allow_repair_pass and len(main_hits) < 3 and (len(main_hits) >= 1 or is_draft_hint):
+        # Pass 2: targeted 2x upscaled ROI repair on any missing slot.
+        # Skip when PaddleOCR saw 0 card titles AND 0 card body text across all 3 columns (mid-swap animation!).
+        has_any_body_text = any(bool(slot_body_lines[s]) for s in range(3))
+        if (
+            allow_repair_pass
+            and len(main_hits) < 3
+            and (len(main_hits) >= 1 or (is_draft_hint and (not self._is_paddle_ocr() or has_any_body_text)))
+        ):
             for slot in range(3):
                 if slot in main_hits:
                     continue

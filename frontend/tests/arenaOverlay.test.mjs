@@ -178,3 +178,124 @@ test('arena sidebar confirms clicking 竞技模式 when entering awaiting_manual
     { time: '01:25:51', action: '点击「竞技模式」', result: '成功' },
   ]);
 });
+
+test('arena post-draft phases (READY_UP / MATCHING / POST_GAME / REWARDS) keep sidebar visible with stopAfterGame', () => {
+  for (const [phase, expectedLabel] of [
+    ['READY_UP', '备战就绪'],
+    ['MATCHING', '匹配对手'],
+    ['POST_GAME', '对局结算'],
+    ['REWARDS', '领取奖励'],
+  ]) {
+    const view = views.overlayView({
+      arena: {
+        ...arena,
+        running: true,
+        advising_only: false,
+        stop_after_game: phase === 'POST_GAME',
+        draft_overlay: { phase, window, cards: [] },
+      },
+    }, []);
+    assert.equal(view?.kind, 'arena');
+    assert.equal(view.phaseLabel, expectedLabel);
+    assert.equal(view.stopAfterGame, phase === 'POST_GAME');
+  }
+});
+
+test('live Arena combat with HSBox DOM routes to match overlay, docks right, shows box winrate, and ignores draft logs', () => {
+  const logs = [
+    { level: 'INFO', t: '11:00:01', msg: '[策略推荐][竞技场] CARD_PICK 第 30 抓：★[1]火球术(65.0) → 推荐「火球术」' },
+    { level: 'INFO', t: '11:00:10', msg: '[执行][竞技场] 点击「开始」进入第 1 局竞技场匹配 (1050, 885)' },
+    { level: 'SYS', t: '11:00:32', msg: '[SYS] 本局算法：炉石盒子' },
+    { level: 'INFO', t: '11:00:45', msg: '[推荐] 打出 2 号位随从' },
+    { level: 'EXEC', t: '11:00:46', msg: '[执行] 打出 2 号位随从' },
+  ];
+  const view = views.overlayView({
+    running: false,
+    in_game: true,
+    strategy: { key: 'hearthpilot:zhuchude', label: '主厨德' },
+    box_dom: { enabled: true },
+    concede_detect: { enabled: false, threshold: 10, rounds: 3, rate: 64.2, streak: 0, checked_turn: 3, triggered: false },
+    arena: {
+      running: true,
+      stage: 'battling',
+      hero_class_zh: '法师',
+      combat_strategy: 'hsbox',
+      stop_after_game: true,
+      advising_only: false,
+      draft_overlay: null,
+    },
+    match: {
+      id: 'arena:3',
+      arena: true,
+      mulligan: false,
+      turn: 3,
+      our_turn: true,
+      combat_strategy: 'hsbox',
+      stop_after_game: true,
+      window,
+    },
+  }, logs);
+  assert.equal(view?.kind, 'match');
+  assert.equal(view.arena, true);
+  assert.equal(view.stopAfterGame, true);
+  assert.equal(view.dockRight, true);
+  assert.equal(view.deck, '竞技场 · 法师 · 盒子 DOM');
+  assert.equal(view.plan.winProb, 64.2);
+  assert.deepEqual(view.plan.steps, ['打出 2 号位随从']);
+  assert.deepEqual(view.operations, [{ time: '11:00:46', action: '打出 2 号位随从', result: '执行中' }]);
+});
+
+test('Windows Arena overlay places sidebar outside Hearthstone frame matching ladder, while keeping card plaques aligned inside client', () => {
+  const monitor = {
+    bounds: { x: 0, y: 0, width: 2560, height: 1440 },
+    workArea: { x: 0, y: 0, width: 2560, height: 1400 },
+  };
+  const client = { x: 600, y: 300, width: 1280, height: 720 };
+  const frame = { x: 592, y: 266, width: 1296, height: 762 };
+  const ladderSide = desktop.windowsOverlayLayout(client, frame, monitor, [monitor], true);
+  assert.equal(ladderSide.x, 1896); // right(frame) + 8, completely outside Hearthstone
+
+  // 1) Standby / entering (no cards): overlay window shrinks strictly to outside sidebar, zero overlap over Hearthstone
+  const standbyLayout = desktop.windowsArenaOverlayLayout(client, frame, monitor, [monitor], true, 'ENTERING', false);
+  assert.equal(standbyLayout.sidebarOnly, true);
+  assert.equal(standbyLayout.x, ladderSide.x);
+  assert.equal(standbyLayout.y, ladderSide.y);
+  assert.equal(standbyLayout.width, ladderSide.width);
+  assert.equal(standbyLayout.sidebar.left, 0);
+  assert.equal(standbyLayout.sidebar.top, 0);
+
+  // 2) Active 3-card draft (with cards): sidebar stays at exact same outside screen coord, plaques float ABOVE cards to avoid HSBox overlap
+  const draftLayout = desktop.windowsArenaOverlayLayout(client, frame, monitor, [monitor], true, 'CARD_PICK', true);
+  const rawScores = desktop.arenaOverlayLayout(client, 'CARD_PICK', { aboveCards: true });
+  assert.equal(draftLayout.sidebarOnly, false);
+  assert.equal(draftLayout.x + draftLayout.sidebar.left, ladderSide.x);
+  assert.equal(draftLayout.y + draftLayout.sidebar.top, ladderSide.y);
+  assert.equal(draftLayout.sidebar.width, ladderSide.width);
+  assert.ok(rawScores.y < client.y + Math.round(client.height * 0.2), 'Windows draft plaques must sit above the 3 cards');
+  assert.deepEqual(
+    draftLayout.draftLayout.slotCenters.map((cx) => draftLayout.x + cx),
+    rawScores.slotCenters.map((cx) => client.x + cx),
+  );
+  assert.equal(draftLayout.y + draftLayout.draftLayout.top, rawScores.y);
+
+  // 2b) Between picks during active CARD_PICK (cards temporarily empty): window bounds stay steady (no resize flicker!)
+  const transitionLayout = desktop.windowsArenaOverlayLayout(client, frame, monitor, [monitor], true, 'CARD_PICK', false);
+  assert.equal(transitionLayout.sidebarOnly, false);
+  assert.equal(transitionLayout.x, draftLayout.x);
+  assert.equal(transitionLayout.width, draftLayout.width);
+
+  // 3) Window near right edge -> sidebar moves outside LEFT of frame, plaques STILL align inside client!
+  const rightEdgeClient = { x: 1200, y: 300, width: 1280, height: 720 };
+  const rightEdgeFrame = { x: 1192, y: 266, width: 1296, height: 762 };
+  const leftSide = desktop.windowsOverlayLayout(rightEdgeClient, rightEdgeFrame, monitor, [monitor], true);
+  assert.ok(leftSide.x + leftSide.width <= rightEdgeFrame.x);
+  const leftDraft = desktop.windowsArenaOverlayLayout(rightEdgeClient, rightEdgeFrame, monitor, [monitor], true, 'CARD_PICK', true);
+  const rightScores = desktop.arenaOverlayLayout(rightEdgeClient, 'CARD_PICK', { aboveCards: true });
+  assert.equal(leftDraft.x + leftDraft.sidebar.left, leftSide.x);
+  assert.deepEqual(
+    leftDraft.draftLayout.slotCenters.map((cx) => leftDraft.x + cx),
+    rightScores.slotCenters.map((cx) => rightEdgeClient.x + cx),
+  );
+});
+
+

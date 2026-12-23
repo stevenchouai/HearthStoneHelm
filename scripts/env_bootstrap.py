@@ -1253,7 +1253,7 @@ def _download_checkpoint_if_missing(
     for url in mirror_cfg["checkpoint_urls"]:
         try:
             emit(f"  尝试下载源：{url}")
-            req = urllib.request.Request(url, headers={"User-Agent": "HearthStoneHelm-Bootstrap/1.2"})
+            req = urllib.request.Request(url, headers={"User-Agent": "HearthPilot-Client-Bootstrap/1.4"})
             with urllib.request.urlopen(req, timeout=45) as resp:
                 total = int(resp.headers.get("Content-Length") or 0)
                 downloaded = 0
@@ -1340,7 +1340,7 @@ def run_bootstrap_install(
     log_fn = emit or (lambda msg: print(msg, flush=True))
 
     include_pilot = include_pilot or not IS_WIN
-    target = "HearthStoneHelm + HearthPilot" if include_pilot else "Windows 盒子模式"
+    target = "HearthPilot-Client + HearthPilot" if include_pilot else "Windows 外部适配器模式"
     log_fn(f"=== 开始配置 {target}（镜像源：{mirror_cfg['label']}）===")
     env = _augmented_env()
 
@@ -1404,7 +1404,7 @@ def run_bootstrap_install(
 
     final_status = probe_environment(root)
     if final_status["pilot_ready"]:
-        log_fn("=== 操作层与 HearthPilot 推理层全部配置完成，HearthStoneHelm 已就绪！===")
+        log_fn("=== 运行时与 HearthPilot 推理层全部配置完成，HearthPilot-Client 已就绪！===")
     else:
         log_fn(f"=== 环境配置结束，当前状态：{final_status['summary']} ===")
     return final_status
@@ -1532,7 +1532,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 reconf(encoding="utf-8", errors="replace")
             except Exception:
                 pass
-    parser = argparse.ArgumentParser(description="HearthStoneHelm + HearthPilot Environment Bootstrapper")
+    parser = argparse.ArgumentParser(description="HearthPilot-Client + HearthPilot Environment Bootstrapper")
     parser.add_argument("--probe-json", action="store_true", help="Output environment status as JSON")
     parser.add_argument(
         "--mirror",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import sys
@@ -31,6 +32,10 @@ _RE_SLOT_NUM = re.compile(r"\bSlot[=:\s]+(\d+)", re.IGNORECASE)
 _RE_WINS = re.compile(r"\bwins[=:\s]+(\d+)", re.IGNORECASE)
 _RE_LOSSES = re.compile(r"\blosses[=:\s]+(\d+)", re.IGNORECASE)
 _RE_DRAFT_DECK_ID = re.compile(r"Draft\s+Deck\s+(?:with\s+)?ID:\s*(\d+)", re.IGNORECASE)
+_RE_DECKS_LOG_TITLE = re.compile(r"###\s*(.+?)\s*$")
+_RE_DECKS_LOG_ID = re.compile(r"#\s*Deck\s+ID:\s*(\d+)", re.IGNORECASE)
+_RE_DECKSTRING_LINE = re.compile(r"(?:^|\s)(AA[A-Za-z0-9+/]{10,}={0,2})(?:\s|$)")
+_ARENA_DECK_TITLE_HINTS = ("竞技模式", "竞技场", "arena", "underground")
 
 
 def candidate_log_config_paths() -> list[Path]:
@@ -135,40 +140,267 @@ def find_latest_arena_log(log_root: Union[str, Path]) -> Optional[Path]:
     return None
 
 
-def has_unfinished_power_game(log_root: str) -> bool:
-    """Check the last game once before accepting draft clicks, without touching the ladder FSM."""
+def find_recent_arena_log(log_root: Union[str, Path], *, max_sessions: int = 5) -> Optional[Path]:
+    """Find `Arena.log` in the newest session first, falling back to recent sessions when idle."""
+    latest = find_latest_arena_log(log_root)
+    if latest is not None:
+        return latest
+    if not log_root:
+        return None
+    try:
+        root = Path(log_root)
+        if not root.is_dir():
+            return None
+        sessions = sorted(
+            (p for p in root.iterdir() if p.is_dir() and p.name.startswith("Hearthstone_")),
+            key=lambda p: p.name,
+            reverse=True,
+        )
+        for sess in sessions[: max(1, int(max_sessions))]:
+            cand = sess / "Arena.log"
+            if cand.is_file():
+                return cand
+    except OSError:
+        pass
+    return None
+
+
+def _read_varint(buf: bytes, pos: int) -> tuple[int, int]:
+    value = 0
+    shift = 0
+    n = len(buf)
+    while pos < n:
+        b = buf[pos]
+        pos += 1
+        value |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return value, pos
+        shift += 7
+        if shift > 63:
+            raise ValueError("varint_overflow")
+    raise ValueError("varint_truncated")
+
+
+def decode_hearthstone_deckstring(
+    deckstring: str,
+    *,
+    dbf_to_card_id: Optional[dict[int, str]] = None,
+) -> Optional[tuple[str, list[str]]]:
+    """Decode a Hearthstone Base64 Deckstring (`AAE...`) into `(hero_card_id, expanded_card_ids)`."""
+    raw_code = str(deckstring or "").strip()
+    if not raw_code:
+        return None
+    try:
+        pad = "=" * ((4 - len(raw_code) % 4) % 4)
+        buf = base64.b64decode(raw_code + pad, validate=False)
+        if len(buf) < 4 or buf[0] != 0:
+            return None
+        pos = 1
+        version, pos = _read_varint(buf, pos)
+        if version != 1:
+            return None
+        _fmt, pos = _read_varint(buf, pos)
+        num_heroes, pos = _read_varint(buf, pos)
+        hero_dbfs: list[int] = []
+        for _ in range(num_heroes):
+            h_dbf, pos = _read_varint(buf, pos)
+            hero_dbfs.append(h_dbf)
+        card_entries: list[tuple[int, int]] = []
+        for fixed_count in (1, 2):
+            cnt, pos = _read_varint(buf, pos)
+            for _ in range(cnt):
+                c_dbf, pos = _read_varint(buf, pos)
+                card_entries.append((c_dbf, fixed_count))
+        num_multi, pos = _read_varint(buf, pos)
+        for _ in range(num_multi):
+            c_dbf, pos = _read_varint(buf, pos)
+            c_num, pos = _read_varint(buf, pos)
+            if 0 < c_num <= 30:
+                card_entries.append((c_dbf, c_num))
+    except Exception:
+        return None
+
+    lookup = dbf_to_card_id
+    if lookup is None:
+        cat = default_catalog()
+        raw_db = cat.raw_cards_dict() if cat is not None else {}
+        lookup = {}
+        for cid, meta in raw_db.items():
+            dbf = meta.get("dbfId")
+            if dbf is not None:
+                try:
+                    lookup[int(dbf)] = cid
+                except (TypeError, ValueError):
+                    pass
+
+    hero_card_id = lookup.get(hero_dbfs[0], "") if hero_dbfs else ""
+    cards_out: list[str] = []
+    for dbf, count in card_entries:
+        cid = lookup.get(dbf)
+        if cid:
+            cards_out.extend([cid] * count)
+    if not cards_out:
+        return None
+    return hero_card_id, cards_out
+
+
+def read_arena_deck_from_decks_log(
+    log_root: Union[str, Path],
+    *,
+    draft_deck_id: str = "",
+    max_sessions: int = 3,
+    dbf_to_card_id: Optional[dict[int, str]] = None,
+) -> Optional[dict[str, Any]]:
+    """Recover an active Arena deck from Hearthstone's `Decks.log` by matching Deck ID or Arena title."""
+    if not log_root:
+        return None
+    target_id = str(draft_deck_id or "").strip()
+    try:
+        root = Path(log_root)
+        if not root.is_dir():
+            return None
+        candidate_files: list[Path] = []
+        sessions = sorted(
+            (p for p in root.iterdir() if p.is_dir() and p.name.startswith("Hearthstone_")),
+            key=lambda p: p.name,
+            reverse=True,
+        )
+        for sess in sessions[: max(1, int(max_sessions))]:
+            p = sess / "Decks.log"
+            if p.is_file():
+                candidate_files.append(p)
+        direct = root / "Decks.log"
+        if direct.is_file():
+            candidate_files.append(direct)
+    except OSError:
+        return None
+
+    best_id_match: Optional[tuple[str, str, str]] = None
+    best_title_match: Optional[tuple[str, str, str]] = None
+
+    for decks_path in candidate_files:
+        try:
+            text = decks_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        cur_title = ""
+        cur_id = ""
+        for raw_ln in text.splitlines():
+            m_title = _RE_DECKS_LOG_TITLE.search(raw_ln)
+            if m_title:
+                cur_title = m_title.group(1).strip()
+                cur_id = ""
+                continue
+            m_id = _RE_DECKS_LOG_ID.search(raw_ln)
+            if m_id:
+                cur_id = m_id.group(1).strip()
+                continue
+            m_code = _RE_DECKSTRING_LINE.search(raw_ln)
+            if m_code:
+                code = m_code.group(1).strip()
+                if target_id and cur_id == target_id:
+                    best_id_match = (cur_id, cur_title, code)
+                elif any(h in cur_title.lower() for h in _ARENA_DECK_TITLE_HINTS):
+                    best_title_match = (cur_id, cur_title, code)
+        if best_id_match is not None:
+            break
+        if not target_id and best_title_match is not None:
+            break
+
+    chosen = best_id_match or best_title_match
+    if chosen is None:
+        return None
+    deck_id, deck_title, code = chosen
+    decoded = decode_hearthstone_deckstring(code, dbf_to_card_id=dbf_to_card_id)
+    if decoded is None:
+        return None
+    hero_card_id, card_ids = decoded
+    cat = default_catalog()
+    hero_class = cat.resolve_hero_class(hero_card_id) if (cat is not None and hero_card_id) else ""
+    return {
+        "draft_deck_id": deck_id,
+        "title": deck_title,
+        "hero_card_id": hero_card_id,
+        "hero_class": hero_class,
+        "drafted_cards": card_ids,
+    }
+
+
+def inspect_unfinished_power_game(log_root: str) -> Optional[dict[str, Any]]:
+    """Inspect the latest `Power.log` for an unfinished game and report its GameType and CREATE_GAME byte offset."""
     path = find_latest_power_log(log_root) if log_root else None
     if path is None:
-        return False
-    # Read backwards to the latest state marker, even in a long-running session.
+        return None
+    try:
+        file_size = path.stat().st_size
+    except OSError:
+        return None
+    if file_size <= 0:
+        return None
+
+    create_offset: Optional[int] = None
+    has_running_or_entity = False
+    game_type = ""
     with path.open("rb") as stream:
-        end = stream.seek(0, os.SEEK_END)
+        end = file_size
         suffix = b""
-        while end:
+        while end > 0:
             size = min(end, 65536)
-            end -= size
-            stream.seek(end)
-            lines = (stream.read(size) + suffix).split(b"\n")
-            suffix = lines.pop(0) if end else b""
-            for line in reversed(lines):
-                if b"GameState.DebugPrintPower()" not in line:
-                    continue
-                if b"tag=STATE value=COMPLETE" in line:
-                    return False
-                if b"GameEntity EntityID=" in line or b"tag=STATE value=RUNNING" in line:
-                    return True
-    return False
+            chunk_start = end - size
+            stream.seek(chunk_start)
+            data = stream.read(size) + suffix
+            raw_lines = data.splitlines(keepends=True)
+            if chunk_start > 0 and raw_lines:
+                suffix = raw_lines.pop(0)
+            else:
+                suffix = b""
+            cursor = chunk_start + len(data)
+            for raw in reversed(raw_lines):
+                line_start = cursor - len(raw)
+                cursor = line_start
+                if not game_type and b"GameType=" in raw:
+                    m = re.search(rb"\bGameType\s*=\s*(\w+)", raw)
+                    if m:
+                        game_type = m.group(1).decode("ascii", errors="ignore").upper()
+                if b"GameState.DebugPrintPower()" in raw:
+                    if b"tag=STATE value=COMPLETE" in raw:
+                        return None
+                    if b"GameEntity EntityID=" in raw or b"tag=STATE value=RUNNING" in raw:
+                        has_running_or_entity = True
+                    if b"CREATE_GAME" in raw:
+                        create_offset = line_start
+                        break
+            if create_offset is not None:
+                break
+            end = chunk_start
+
+    if not has_running_or_entity:
+        return None
+    return {
+        "path": path,
+        "create_offset": int(create_offset or 0),
+        "game_type": game_type,
+        "is_arena": create_offset is not None and game_type in ("GT_ARENA", "GT_UNDERGROUND_ARENA"),
+    }
+
+
+def has_unfinished_power_game(log_root: str) -> bool:
+    """Check the last game once before accepting draft clicks, without touching the ladder FSM."""
+    return inspect_unfinished_power_game(log_root) is not None
 
 
 def arena_power_updates(log_root: str, path: Path, offset: int):
     """Feed the FSM only the new game following our Start click, never an earlier session."""
+    import time
     from . import log_op
+    from .config import LOG_TAIL_WAIT_INTERVAL
 
     started = typed = has_entity = False
     batch = log_op.LogInfoContainer(log_op.LOG_CONTAINER_INFO, path)
     while True:
         if find_latest_session_dir(log_root) != path.parent:
             raise RuntimeError("炉石日志会话已切换，停止竞技场接管")
+        had_bytes = False
         if path.exists():
             with path.open("rb") as stream:
                 if stream.seek(0, os.SEEK_END) < offset:
@@ -177,6 +409,7 @@ def arena_power_updates(log_root: str, path: Path, offset: int):
                 for raw in stream:
                     if not raw.endswith(b"\n"):
                         break
+                    had_bytes = True
                     offset += len(raw)
                     line = raw.decode("utf-8", errors="replace")
                     kind = re.search(r"\bGameType\s*=\s*(\w+)", line)
@@ -198,6 +431,8 @@ def arena_power_updates(log_root: str, path: Path, offset: int):
         elif offset:
             raise RuntimeError("Power.log 已消失，停止竞技场接管")
         if typed and has_entity:
+            if not had_bytes and not batch.message_list:
+                time.sleep(min(0.08, max(0.02, float(LOG_TAIL_WAIT_INTERVAL))))
             yield batch
             batch = log_op.LogInfoContainer(log_op.LOG_CONTAINER_INFO, path)
         else:
@@ -235,6 +470,7 @@ class ArenaLogTracker:
             self._reading_contents_dump: bool = False
             self._contents_buffer: list[str] = []
             self._pending_package_companions: list[str] = []
+            self._decks_log_checked_id: str = ""
 
     def _commit_contents_dump_if_ready(self) -> None:
         if not self._reading_contents_dump:
@@ -370,12 +606,17 @@ class ArenaLogTracker:
             if self._reading_contents_dump and self._contents_buffer and not self.drafted_cards:
                 self.drafted_cards = list(self._contents_buffer)
 
-    def sync(self, log_root: Optional[Union[str, Path]] = None) -> Optional[Path]:
+    def sync(
+        self,
+        log_root: Optional[Union[str, Path]] = None,
+        *,
+        include_recent_sessions: bool = False,
+    ) -> Optional[Path]:
         """Tail complete newline-terminated lines from active `Arena.log` without losing partial flushes."""
         eff_root = str(log_root if log_root is not None else self.log_root).strip()
         if not eff_root:
             return None
-        path = find_latest_arena_log(eff_root)
+        path = find_recent_arena_log(eff_root) if include_recent_sessions else find_latest_arena_log(eff_root)
         if path is None:
             return None
         with self._lock:
@@ -403,10 +644,27 @@ class ArenaLogTracker:
                 if text:
                     for ln in text.splitlines():
                         self.feed_line(ln)
-                    if self._reading_contents_dump and self._contents_buffer and not self.drafted_cards:
-                        self.drafted_cards = list(self._contents_buffer)
+                    if self._reading_contents_dump and self._contents_buffer:
+                        if (
+                            not self.drafted_cards
+                            or len(self._contents_buffer) > len(self.drafted_cards)
+                            or len(self.drafted_cards) > 30
+                        ):
+                            self.drafted_cards = list(self._contents_buffer)
             except OSError:
                 pass
+            if (
+                not self.drafted_cards
+                and self.draft_deck_id
+                and self.draft_mode != "NO_ACTIVE_DRAFT"
+                and self._decks_log_checked_id != self.draft_deck_id
+            ):
+                self._decks_log_checked_id = self.draft_deck_id
+                recovered = read_arena_deck_from_decks_log(eff_root, draft_deck_id=self.draft_deck_id)
+                if recovered and recovered.get("drafted_cards"):
+                    self.drafted_cards = list(recovered["drafted_cards"])
+                    if not self.hero_class and recovered.get("hero_class"):
+                        self.hero_class = str(recovered["hero_class"])
             return resolved
 
     def record_optimistic_pick(

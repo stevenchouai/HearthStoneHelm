@@ -731,7 +731,7 @@ def _is_lethal_emote_enabled() -> bool:
 def _has_lethal_signal(snapshot) -> bool:
     """Detect whether we currently have lethal (HearthPilot >=99.5%, Box >=99.5%, or open board lethal)."""
     try:
-        if not uses_box_ai():
+        if not effective_uses_box_ai():
             pilot_rate = decision_engine_win_rate()
             if pilot_rate is not None and float(pilot_rate) >= 99.5:
                 return True
@@ -1095,8 +1095,8 @@ def _scan_tick(force=False):
             # 纯 DOM 模式：扫描心跳也不截图，只顺带刷新一次 DOM 文本（读不到就算了）。
             _box_dom_dom_reader.read_dom_text()
             return
-        if _is_hearthpilot_strategy():
-            # HearthPilot 模式全程基于 Power.log 状态推进，无需在休眠心跳里做同步 Vision OCR
+        if not effective_uses_box_ai():
+            # 非盒子模式（HearthPilot / 内置规则 / 外部 SDK）全程基于 Power.log 状态推进，无需在休眠心跳里做同步 OCR
             return
         end_turn_button_present()
     except Exception:
@@ -1331,6 +1331,12 @@ def init():
         pass
     shutdown_event.clear()
     box_stop_reason = ""
+    try:
+        from hshelm_strategies.hsbox.box_api.health import reset_box_fault_tracker
+
+        reset_box_fault_tracker()
+    except Exception:
+        pass
     initialize_recommendation_automation()
     click.center_mouse()
 
@@ -1592,10 +1598,43 @@ def print_out():
     return
 
 
+def _abort_if_box_crashed(*, before_queue: bool = False) -> bool:
+    """Windows 盒子熔断守卫：检测到炉石盒子持续闪退/卡死/DOM 断连时置位停机并禁止开下一把。"""
+    global quitting_flag, stop_after_current_game, box_stop_reason
+    if sys.platform != "win32":
+        return False
+    using_box = bool(getattr(recommendation_flow, "box_ai", False)) or effective_uses_box_ai()
+    if not using_box:
+        return False
+    try:
+        from hshelm_strategies.hsbox.box_api.health import (
+            box_queue_gate_error,
+            box_runtime_fault_error,
+        )
+
+        err = (
+            box_queue_gate_error(force=True, stop_event=shutdown_event)
+            if before_queue
+            else box_runtime_fault_error()
+        )
+    except Exception:
+        return False
+    if not err:
+        return False
+    box_stop_reason = err
+    error_print(f"[盒子熔断] {err} 已禁止开启下一局并自动停止挂机，避免空挂连败。")
+    quitting_flag = True
+    stop_after_current_game = True
+    shutdown_event.set()
+    return True
+
+
 def ChoosingHeroAction():
     global choose_hero_count
 
     if quitting_flag or stop_after_current_game:
+        sys.exit(0)
+    if _abort_if_box_crashed(before_queue=True):
         sys.exit(0)
 
     print_out()
@@ -1668,6 +1707,8 @@ def ChoosingHeroAction():
     except Exception:
         pass
 
+    if _abort_if_box_crashed(before_queue=True):
+        sys.exit(0)
     click.run_hearthstone_action(click.match_opponent)
     _start_milestone("已点「开始匹配」")
     time.sleep(1)
@@ -1842,6 +1883,8 @@ def ChoosingCardAction():
             # 本局内随时可通过 request_cancel_stop_after_game 反悔。
             if quitting_flag:
                 sys.exit(0)
+            if _abort_if_box_crashed(before_queue=False):
+                sys.exit(0)
             fresh = refresh_snapshot()
             if fresh is None:
                 return FSM_ERROR
@@ -1939,6 +1982,9 @@ def ChoosingCardAction():
                 time.sleep(0.3)
                 continue
             message = f"换牌推荐暂不可执行，继续重试：{result.diagnostics}"
+            if "required_process_missing" in str(result.diagnostics or ""):
+                if _abort_if_box_crashed(before_queue=False):
+                    sys.exit(0)
             if "hearthstone_not_foreground" in str(result.diagnostics or ""):
                 try:
                     from hshelm_operator.viewport.get_screen import focus_hearthstone_if_present
@@ -2130,12 +2176,12 @@ def check_hearthstone_liveness():
     ``log_stale_warn``（提前告警，非致命）在这里只写日志，不改状态。
     """
     global quitting_flag, box_stop_reason
-    if getattr(recommendation_flow, "box_ai", False):
-        from hshelm_strategies.hsbox.box_api.health import box_health, box_health_error
+    if sys.platform == "win32" and (getattr(recommendation_flow, "box_ai", False) or effective_uses_box_ai()):
+        from hshelm_strategies.hsbox.box_api.health import box_runtime_fault_error
 
-        box_stop_reason = box_health_error(box_health())
+        box_stop_reason = box_runtime_fault_error()
         if box_stop_reason:
-            error_print(box_stop_reason)
+            error_print(f"[盒子熔断] {box_stop_reason}")
             quitting_flag = True
             shutdown_event.set()
             return {"fatal": True, "message": box_stop_reason}
@@ -2696,7 +2742,7 @@ def start_button_present() -> bool:
     # Windows 非 OCR 模式（盒子 DOM / HearthPilot）下，若 PaddleOCR 尚未加载，
     # 不在此处同步冷启动 35-45s 卡死结算退出；等待像素识别命中即可。
     if (
-        (_box_dom_dom_only or not uses_box_ai())
+        (_box_dom_dom_only or not effective_uses_box_ai())
         and _fsm_ocr_probes.ocr_backend_is_cold_paddle(sys.modules[__name__])
     ):
         return False
@@ -2993,6 +3039,8 @@ def _keep_score_once() -> bool:
     except Exception:
         baseline_generation = None
     # ① 点「开始匹配」（与正常开局同一个动作，保证语义一致）。
+    if _abort_if_box_crashed(before_queue=True):
+        return False
     try:
         click.run_hearthstone_action(click.match_opponent)
     except Exception as exc:
@@ -3076,10 +3124,14 @@ def _handle_automation_flow_result(result, choice_panel_open=False) -> None:
         _ocr_fail_streak += 1
         if result.diagnostics == "discover_choice_still_open":
             message = "发现选择仍在，准备重新点击。"
+        elif "box_recommendation_unsupported" in str(result.diagnostics or ""):
+            message = "盒子提示「推荐打法暂未适配当前版本」，若存在选择/拼装面板将自动兜底随机选择。"
         else:
             message = (
                 "当前推荐暂不可执行，继续重试："
                 f"{result.diagnostics}")
+            if "required_process_missing" in str(result.diagnostics or ""):
+                _abort_if_box_crashed(before_queue=False)
             if "hearthstone_not_foreground" in str(result.diagnostics or ""):
                 try:
                     from hshelm_operator.viewport.get_screen import focus_hearthstone_if_present
@@ -3226,6 +3278,7 @@ def _run_automatic_battle_step_with_snapshot(snapshot):
                 allowed.add(ActionKind.ASSEMBLE_CHOICE)
                 if choice_open:
                     allowed.add(ActionKind.CHOOSE_DISCOVER)
+                    allowed.add(ActionKind.TIMELINE_KEEP)
             modal_result = recommendation_flow.run_player_turn_step(
                 allowed_action_kinds=frozenset(allowed))
             _handle_automation_flow_result(
@@ -3233,10 +3286,17 @@ def _run_automatic_battle_step_with_snapshot(snapshot):
         return None
     # 自动投降：只在我方回合检测（对手回合不计入“连续回合”），
     # 连续低于阈值达到设定回合数则主动认输。
-    if not runtime_strategy_override and _maybe_concede(snapshot):
-        _do_concede()
-        # 认输后不立即返回结算，等上面 is_end 分支（日志 COMPLETE）再计数。
-        return None
+    # 竞技场永不触发自动投降，但盒子模式下仍被动采样实时胜率供浮窗展示。
+    if not runtime_strategy_override:
+        if _maybe_concede(snapshot):
+            _do_concede()
+            # 认输后不立即返回结算，等上面 is_end 分支（日志 COMPLETE）再计数。
+            return None
+    elif effective_uses_box_ai():
+        _fsm_concede._sample_box_win_rate_passive(
+            sys.modules[__name__],
+            getattr(snapshot, "game_num_turns_in_play", 0),
+        )
     # 待确认动作等待期间不重复报「轮到己方操作」：否则会把上一轮的诊断码顶掉，
     # 「等待动作结果确认」每 0.3s 重打一遍，浮窗被同四行刷屏（用户 2026-10-30
     # 反馈）。待确认由 RecommendationFlow 自己按超时重试/等盒子更新。
@@ -3393,6 +3453,8 @@ def QuittingBattle():
     while True:
         if quitting_flag or shutdown_event.is_set() or (stop_after_current_game and game_count > 0):
             sys.exit(0)
+        if _abort_if_box_crashed(before_queue=False):
+            sys.exit(0)
 
         state = get_screen.get_state()
         if state in [FSM_CHOOSING_HERO, FSM_LEAVE_HS]:
@@ -3403,6 +3465,8 @@ def QuittingBattle():
 
         if start_button_present():
             if quitting_flag or shutdown_event.is_set():
+                sys.exit(0)
+            if _abort_if_box_crashed(before_queue=True):
                 sys.exit(0)
             info_print("检测到结算界面「开始」按钮：点掉它，回到选卡组界面。")
             # 只点「开始」按钮正中心（坐标可以在校准窗口里拖）；段位留到
@@ -3453,6 +3517,8 @@ def GoBackHSAction():
 
 
 def MainMenuAction():
+    if _abort_if_box_crashed(before_queue=True):
+        sys.exit(0)
     """主界面 → 认出「传统对战」→ 点它 → 等到「开始」（= 已进选择套牌界面）。
 
     识别交给 battle_entry：**认不出来只点画面中心**（关掉挡住弹窗/公告），到超时

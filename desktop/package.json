@@ -1,9 +1,9 @@
 {
-  "name": "hearthstonehelm-desktop",
+  "name": "hearthpilot-client-desktop",
   "version": "1.4.0",
-  "description": "炉石星舵 · HearthStoneHelm — Cross-Platform macOS & Windows Hearthstone Autonomous Pilot (Electron + Ant Design 5 + HearthPilot)",
+  "description": "HearthPilot-Client — Cross-Platform Card-Game AI Research & Offline Simulation Workbench (Electron + Ant Design 5 + HearthPilot)",
   "main": "main.cjs",
-  "author": "HearthStoneHelm",
+  "author": "HearthPilot-Client",
   "private": true,
   "scripts": {
     "build:web": "pnpm --dir ../frontend run build && node -e \"const fs=require('fs');fs.rmSync('web-dist',{recursive:true,force:true});fs.cpSync('../frontend/dist','web-dist',{recursive:true});\"",
@@ -29,8 +29,8 @@
     }
   },
   "build": {
-    "appId": "com.hearthstonehelm.desktop",
-    "productName": "HearthStoneHelm",
+    "appId": "com.hearthpilot.client",
+    "productName": "HearthPilot-Client",
     "files": [
       "main.cjs",
       "bundled-runtime.cjs",
@@ -119,9 +119,9 @@
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "extendInfo": {
-        "CFBundleDisplayName": "炉石星舵",
-        "NSAppleEventsUsageDescription": "炉石星舵 (HearthStoneHelm) 需要辅助控制与置顶《炉石传说》窗口以执行自动化对局操作。",
-        "NSScreenCaptureUsageDescription": "炉石星舵 (HearthStoneHelm) 需要截取《炉石传说》窗口画面以完成状态识别与视觉校验。"
+        "CFBundleDisplayName": "HearthPilot-Client",
+        "NSAppleEventsUsageDescription": "HearthPilot-Client 仅在用户主动启用窗口适配研究功能时请求窗口状态查询权限。",
+        "NSScreenCaptureUsageDescription": "HearthPilot-Client 仅在用户主动启用只读视觉分析功能时请求窗口画面读取权限。"
       },
       "target": [
         {
@@ -139,8 +139,8 @@
       ]
     },
     "dmg": {
-      "title": "炉石星舵 · HearthStoneHelm 安装向导",
-      "artifactName": "HearthStoneHelm-${version}-arm64.dmg"
+      "title": "HearthPilot-Client 安装向导",
+      "artifactName": "HearthPilot-Client-${version}-arm64.dmg"
     },
     "win": {
       "icon": "build/icon.ico",
@@ -166,13 +166,13 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "炉石星舵 HearthStoneHelm",
-      "artifactName": "HearthStoneHelm-Setup-${version}-win-x64.exe"
+      "shortcutName": "HearthPilot-Client",
+      "artifactName": "HearthPilot-Client-Setup-${version}-win-x64.exe"
     },
     "portable": {
-      "artifactName": "HearthStoneHelm-Portable-${version}-win-x64.exe",
+      "artifactName": "HearthPilot-Client-Portable-${version}-win-x64.exe",
       "requestExecutionLevel": "user",
-      "unpackDirName": "HearthStoneHelm-portable"
+      "unpackDirName": "HearthPilot-Client-portable"
     },
     "directories": {
       "output": "release"

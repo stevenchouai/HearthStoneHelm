@@ -1,7 +1,7 @@
 [project]
 name = "hearthstonehelm"
 version = "2026.12.19"
-description = "HearthStoneHelm — Cross-platform macOS & Windows Hearthstone neural-search decision & autonomous desktop client"
+description = "HearthPilot-Client — Cross-platform offline card-game AI research, PyTorch RL training, and simulation workbench"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "hshelm-protocol",

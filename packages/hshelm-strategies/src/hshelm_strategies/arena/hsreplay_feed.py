@@ -854,7 +854,7 @@ def _download_gzip_json_bytes(url: str, timeout: float = 20.0) -> bytes:
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "HearthStoneHelm/1.4 (+https://github.com/xingbofeng/HearthStoneHelm)",
+            "User-Agent": "HearthPilot-Client/1.4 (+https://github.com/xingbofeng/HearthPilot-Client)",
             "Accept": "application/json",
             "Accept-Encoding": "gzip",
         },

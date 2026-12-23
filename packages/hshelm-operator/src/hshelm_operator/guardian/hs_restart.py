@@ -214,7 +214,7 @@ def kill_hearthstone(runner: Optional[Callable] = None,
             import psutil
             for proc in psutil.process_iter(["name"]):
                 pname = str(proc.info.get("name") or "").strip().lower()
-                if not pname or "hearthstonehelm" in pname or "hearthhelm" in pname or "炉石星舵" in pname:
+                if not pname or "hearthpilot-client" in pname or "hearthstonehelm" in pname or "hearthhelm" in pname or "炉石星舵" in pname:
                     continue
                 if pname.removesuffix(".exe").removesuffix(".app") in ("hearthstone", "炉石传说"):
                     try:

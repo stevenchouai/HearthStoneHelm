@@ -36,7 +36,7 @@ def main() -> int:
     parser.add_argument("--pilot-dir", type=Path, required=True, help="包含 exp/train_autostone.py 的源码目录")
     parser.add_argument("--ckpt", type=Path, required=True, help="待导出的 .pt 权重路径")
     parser.add_argument("--out", type=Path, required=True, help="输出的便携模型 .zip 路径")
-    parser.add_argument("--name", default="", help="在星舵模型管理中显示的名称")
+    parser.add_argument("--name", default="", help="在 HearthPilot-Client 模型管理中显示的名称")
     parser.add_argument("--deck-name", default="", help="推荐主练卡组名（例如：主厨德）")
     parser.add_argument("--deck-code", default="", help="推荐卡组套牌代码（选填）")
     parser.add_argument(

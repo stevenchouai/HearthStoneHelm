@@ -230,7 +230,7 @@ export async function forceStopAutomation(options?: {
         : await api.stop('now');
     if (res.ok) {
       gracefulOk = true;
-      gracefulMsg = res.message || (includeCancel ? '已触发全局急停' : '正在立即停止挂机');
+      gracefulMsg = res.message || (includeCancel ? '已触发全局急停' : '正在停止 AI 实测');
     } else {
       lastError = res.error || '';
     }
@@ -259,7 +259,7 @@ export async function forceStopAutomation(options?: {
       await new Promise((r) => window.setTimeout(r, 700));
       const st = await api.getStatus();
       if (!st.running && !st.starting && !st.arena?.running && !st.arena?.starting) {
-        return { ok: true, forced: false, message: gracefulMsg || '已强制中止挂机' };
+        return { ok: true, forced: false, message: gracefulMsg || '已强制中止当前 AI 实测' };
       }
     } catch {
       // escalate below
@@ -298,7 +298,7 @@ export interface ApiResult {
 }
 
 export const api = {
-  getStatus: () => requestJson<StatusSnapshot>('/api/status', undefined, 3500),
+  getStatus: () => requestJson<StatusSnapshot>('/api/status', undefined, 6500),
 
   resetCumulativeStats: () =>
     requestJson<{
@@ -925,7 +925,7 @@ export const api = {
     }),
 
   // ---------------- Arena Auto-Draft & Auto-Battle ----------------
-  getArenaStatus: () => requestJson<ArenaStatusResponse>('/api/arena/status', undefined, 5000),
+  getArenaStatus: () => requestJson<ArenaStatusResponse>('/api/arena/status', undefined, 8000),
 
   saveArenaConfig: (cfg: Partial<ArenaConfig>) =>
     requestJson<ApiResult & { config?: ArenaConfig }>('/api/arena/config', {
@@ -948,5 +948,5 @@ export const api = {
     ),
 
   stopArena: (mode: 'now' | 'after_game' | 'cancel_after_game' = 'now') =>
-    requestJson<ApiResult>('/api/arena/stop', { method: 'POST', body: JSON.stringify({ mode }) }, 4000),
+    requestJson<ApiResult>('/api/arena/stop', { method: 'POST', body: JSON.stringify({ mode }) }, 8000),
 };

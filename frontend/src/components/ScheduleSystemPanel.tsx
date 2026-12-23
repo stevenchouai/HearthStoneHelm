@@ -86,7 +86,7 @@ export const ScheduleSystemPanel: React.FC<ScheduleSystemPanelProps> = ({
       return;
     }
     if (!schedDeck) {
-      message.warning('请选择定时任务的推荐来源或训练套牌');
+      message.warning('请选择定时实测的策略来源或训练套牌');
       return;
     }
     setSavingSched(true);
@@ -97,7 +97,7 @@ export const ScheduleSystemPanel: React.FC<ScheduleSystemPanelProps> = ({
       if (!res.ok) {
         message.error(res.error || '设置定时任务失败');
       } else {
-        message.success(res.message || '定时挂机计划已启用');
+        message.success(res.message || '定时计划已启用');
         await onRefreshStatus();
       }
     } catch (err) {
@@ -132,7 +132,7 @@ export const ScheduleSystemPanel: React.FC<ScheduleSystemPanelProps> = ({
         message.error(res.error || '导出诊断日志失败');
         return;
       }
-      const note = res.redactions ? `（已自动脱敏 ${res.redactions} 处隐私字段）` : '';
+      const note = res.redactions ? `（已脱敏 ${res.redactions} 处隐私字段）` : '';
       message.success(`${res.message || '已导出诊断日志 (.zip)'}${note}`);
       if (res.dir && window.hsDesktop?.openPath) {
         const dir = res.dir;
@@ -159,7 +159,7 @@ export const ScheduleSystemPanel: React.FC<ScheduleSystemPanelProps> = ({
           res.alwaysRunAsAdmin
             ? status?.is_admin
               ? '已开启「始终以管理员身份启动」'
-              : '已开启「始终以管理员身份启动」，下次启动将自动请求提权'
+              : '已开启「始终以管理员身份启动」，下次启动将请求提权'
             : '已关闭「始终以管理员身份启动」，下次将以标准权限启动'
         );
       }
@@ -193,23 +193,23 @@ export const ScheduleSystemPanel: React.FC<ScheduleSystemPanelProps> = ({
               <CalendarCheck size={14} weight="bold" />
               <span>
                 {isWin
-                  ? '无人值守定时挂机（支持预约窗口自动启停）'
-                  : '无人值守定时挂机（自动挂载 macOS caffeinate 防休眠）'}
+                  ? '定时评测窗口（支持预约起止时段）'
+                  : '定时评测窗口（挂载 macOS caffeinate 防休眠）'}
               </span>
             </div>
             <Title level={5} style={{ margin: '4px 0 0' }}>
-              预约自动开挂与本局打完优雅停机窗口
+              预约 AI 实测时段与本局早停窗口
             </Title>
           </div>
           <Space size={6} wrap>
             <Button size="small" onClick={() => applySchedulePreset('2hours')}>
-              2分钟后挂2小时
+              2分钟后测2小时
             </Button>
             <Button size="small" onClick={() => applySchedulePreset('in30m')}>
               +30分钟
             </Button>
             <Button size="small" onClick={() => applySchedulePreset('tonight')}>
-              今晚通宵
+              长时段预设
             </Button>
           </Space>
         </div>
@@ -256,7 +256,7 @@ export const ScheduleSystemPanel: React.FC<ScheduleSystemPanelProps> = ({
           </Col>
           <Col xs={24} sm={12}>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              计划停止时间（留空则一直挂机）
+              计划停止时间（留空则持续实测至手动停止）
             </Text>
             <DatePicker
               showTime
@@ -269,14 +269,14 @@ export const ScheduleSystemPanel: React.FC<ScheduleSystemPanelProps> = ({
           </Col>
           <Col span={24}>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              定时推荐来源或训练套牌
+              定时实测策略来源或训练套牌
             </Text>
             <Select
               showSearch
               style={{ width: '100%', marginTop: 4 }}
               value={schedDeck || undefined}
               onChange={setSchedDeck}
-              placeholder="选择盒子或 HearthPilot 训练套牌"
+              placeholder="选择外部适配器或 HearthPilot 训练套牌"
               options={strategyOptions.map((opt) => {
                 if (opt.key === 'hsbox') {
                 const boxLabel =
@@ -355,7 +355,7 @@ export const ScheduleSystemPanel: React.FC<ScheduleSystemPanelProps> = ({
                 </Tag>
               </div>
               <Text type="secondary" style={{ display: 'block', marginTop: 6, fontSize: 12.5 }}>
-                开启后每次启动客户端将自动请求管理员权限（UAC），适合经常使用炉石盒子或以管理员模式运行《炉石传说》的场景；若启动时取消授权，仍会以标准权限正常打开界面。
+                开启后每次启动 HPC 将请求管理员权限（UAC），适合需要兼容管理员权限窗口或第三方外部插件的场景；若启动时取消授权，仍会以标准权限正常打开界面。
               </Text>
             </div>
             <Space size={12} align="center">

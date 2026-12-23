@@ -5,8 +5,8 @@ import {
   Button,
   Input,
   Modal,
+  Popconfirm,
   Segmented,
-  Select,
   Space,
   Switch,
   Tag,
@@ -23,6 +23,7 @@ import {
   Eye,
   MagnifyingGlass,
   Play,
+  Question,
   Robot,
   ShieldWarning,
   Sparkle,
@@ -35,7 +36,7 @@ import {
   Trophy,
   Warning,
 } from '@phosphor-icons/react';
-import { api, detectHostPlatform } from '../api';
+import { api, detectHostPlatform, forceStopAutomation } from '../api';
 import { AccountLogSettings, battleTagInputId } from './AccountLogSettings';
 import {
   HS_CLASSES,
@@ -68,6 +69,14 @@ const PHASE_LABELS: Record<string, string> = {
   REDRAFT_PICK: '地下战败 · 5 抓补牌',
   REDRAFT_CUT: '地下战败 · 35 剔 5 编辑套牌',
   READY_UP: '套牌就绪 · 准备开战',
+};
+
+const DRAFT_MODE_LABELS: Record<string, string> = {
+  DRAFTING: '选牌中',
+  ACTIVE_DRAFT_DECK: '套牌已就绪',
+  REDRAFTING: '战败补牌',
+  IN_REWARDS: '奖励结算',
+  NO_ACTIVE_DRAFT: '暂无进行中轮次',
 };
 
 function classColor(code: string): string {
@@ -156,11 +165,11 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
 
   const cfg: ArenaConfig = arenaData?.config || {
     arena_mode: 'normal',
-    draft_source: 'hsreplay',
+    draft_source: isWin ? 'hsbox' : 'hsreplay',
     auto_battle: false,
     auto_new_ticket: false,
     auto_buy_ticket_gold: false,
-    combat_strategy: isWin ? 'hsbox' : 'rule:midrange',
+    combat_strategy: 'hsbox',
   };
 
   const undergroundEnabled = Boolean(arenaData?.capabilities?.underground_enabled ?? false);
@@ -170,21 +179,28 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
   const effectiveArenaMode: ArenaMode = undergroundEnabled ? cfg.arena_mode : 'normal';
   const effectiveDraftSource: ArenaDraftSource =
     hsboxDraftEnabled && cfg.draft_source === 'hsbox' ? 'hsbox' : 'hsreplay';
-  const effectiveAutoBattle = autoBattleEnabled ? Boolean(cfg.auto_battle) : false;
+  const canAutoBattle = Boolean(autoBattleEnabled && effectiveDraftSource === 'hsbox');
+  const effectiveAutoBattle = canAutoBattle ? Boolean(cfg.auto_battle) : false;
 
   const runner = arenaData?.runner || null;
   const pubStats = arenaData?.public_stats || null;
   const isRunning = Boolean(arenaData?.running || arenaData?.starting || status.arena?.running);
   const isAdvising = Boolean(isRunning && (arenaData?.advising_only || runner?.advising_only));
   const isActiveAuto = Boolean(isRunning && !isAdvising);
+  const stopAfterGame = Boolean(runner?.stop_after_game ?? status.arena?.stop_after_game);
   const ladderBusy = Boolean(status.running || status.starting || status.advising);
+  const hsWindowSize = isWin && connected ? status.hs_window_size : null;
+  const hsWindowMismatch = Boolean(
+    hsWindowSize && (hsWindowSize.width !== 1920 || hsWindowSize.height !== 1080)
+  );
+  const usingBoxSource = Boolean(isWin && effectiveDraftSource === 'hsbox');
 
   const needsBattleTag = effectiveAutoBattle;
   const startNameHint =
     !needsBattleTag
       ? ''
       : !playerName.trim()
-        ? '开启「选牌 + 自动对战」需先填写并保存战网昵称'
+        ? '开启「选牌 + 对局实测」需先填写并保存战网昵称'
         : playerName.trim() !== savedPlayerName
           ? '请先保存战网昵称'
           : '';
@@ -242,6 +258,72 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
     }
   };
 
+  const handleAlignWindow = async () => {
+    setBusyAction('align_window');
+    try {
+      const res = await api.alignHearthstoneWindow();
+      if (!res.ok) {
+        message.error(res.error || '调整炉石窗口尺寸失败');
+      } else {
+        message.success(res.message || '炉石窗口已调整为 1920×1080');
+      }
+      await onRefreshStatus();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '调整炉石窗口请求异常');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleLaunchBox = async () => {
+    setBusyAction('launch_box');
+    try {
+      if (status.box_dom?.enabled === false) {
+        await api.setBoxDom(true);
+      }
+      const res = await api.launchBox('dom', true);
+      if (!res.ok) {
+        if (res.need_elevation && window.hsDesktop?.relaunchAsAdmin) {
+          Modal.confirm({
+            title: '需要管理员权限重启炉石盒子',
+            content:
+              res.error ||
+              '网易炉石盒子当前以管理员权限运行，需要以管理员身份重启 HPC 才能开启 DOM 通道。是否立即以管理员重启？',
+            okText: '以管理员重启',
+            cancelText: '取消',
+            onOk: () => void handleRelaunchAsAdmin(),
+          });
+        } else {
+          message.error(res.error || '启动炉石盒子失败');
+        }
+      } else {
+        message.success(res.message || '炉石盒子已启动（DOM 通道就绪）');
+      }
+      await onRefreshStatus();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '启动炉石盒子异常');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleQuitBox = async () => {
+    setBusyAction('close_box');
+    try {
+      const res = await api.quitBox();
+      if (!res.ok) {
+        message.error(res.error || '退出炉石盒子失败');
+      } else {
+        message.success(res.message || '炉石盒子已退出');
+      }
+      await onRefreshStatus();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '退出炉石盒子异常');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleStartArena = async (advisingOnly: boolean) => {
     if (!advisingOnly && startNameHint) {
       message.warning(startNameHint);
@@ -259,16 +341,16 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
         auto_battle: effectiveAutoBattle,
         auto_new_ticket: cfg.auto_new_ticket,
         auto_buy_ticket_gold: Boolean(cfg.auto_new_ticket && cfg.auto_buy_ticket_gold),
-        combat_strategy: cfg.combat_strategy,
+        combat_strategy: 'hsbox',
         advising_only: advisingOnly,
       });
       if (!res.ok) {
         if (res.need_elevation && window.hsDesktop?.relaunchAsAdmin) {
           Modal.confirm({
-            title: '需要管理员权限控制游戏窗口',
+            title: '需要管理员权限适配游戏窗口',
             content:
               res.error ||
-              '检测到《炉石传说》正以管理员身份运行，需要以管理员身份重启客户端后才能发送鼠标点击。是否立即重启？',
+              '检测到《炉石传说》正以管理员身份运行，需要以管理员身份重启 HPC 后才能传递交互事件。是否立即重启？',
             okText: '以管理员重启',
             cancelText: '取消',
             onOk: () => void handleRelaunchAsAdmin(),
@@ -283,8 +365,8 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
           (advisingOnly
             ? '已开启竞技场只读选牌助手'
             : effectiveAutoBattle
-              ? '已启动竞技场自动选牌与挂机'
-              : '已启动竞技场自动选牌')
+              ? '已启动竞技场选牌与对局实测'
+              : '已启动竞技场选牌实测')
       );
       await Promise.all([fetchArenaStatus(), onRefreshStatus()]);
     } catch (err) {
@@ -297,13 +379,29 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
   const handleStopArena = async (mode: 'now' | 'after_game' | 'cancel_after_game' = 'now') => {
     setBusyAction(`stop_${mode}`);
     try {
-      const res = await api.stopArena(mode);
-      if (!res.ok) {
-        message.error(res.error || '停止竞技场任务失败');
+      if (mode === 'now') {
+        const res = await forceStopAutomation({
+          arena: true,
+          onEscalate: () => {
+            message.warning('检测到引擎正忙，正在强制终止并恢复待机…');
+          },
+        });
+        if (!res.ok) {
+          message.error(res.error || '停止竞技场任务失败');
+        } else if (res.forced) {
+          message.warning(res.message || '已强制重置引擎并停止竞技场任务');
+        } else {
+          message.info(res.message || '已停止竞技场任务');
+        }
       } else {
-        message.info(res.message || '已发送停止指令');
+        const res = await api.stopArena(mode);
+        if (!res.ok) {
+          message.error(res.error || '更新竞技场停止状态失败');
+        } else {
+          message.info(res.message || '已更新停止状态');
+        }
       }
-      await Promise.all([fetchArenaStatus(), onRefreshStatus()]);
+      await Promise.allSettled([fetchArenaStatus(), onRefreshStatus()]);
     } catch (err) {
       message.error(err instanceof Error ? err.message : '停止竞技场请求异常');
     } finally {
@@ -318,7 +416,7 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
     const list: LiveServiceItem[] = [];
     for (const svc of status.live_services || []) {
       // Arena uses built-in Python RuleSearch / HSBox / SDK by default, not .NET HearthPilot fixed-deck checkpoint
-      if (svc.key === 'hearthpilot' && !cfg.combat_strategy.startsWith('hearthpilot:')) continue;
+      if (svc.key === 'hearthpilot') continue;
       if (!svc.running) list.push(svc);
     }
     if (hostPlatform === 'darwin' && status.permissions) {
@@ -330,7 +428,7 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
       }
     }
     return list;
-  }, [connected, status.live_services, status.permissions, hostPlatform, cfg.combat_strategy]);
+  }, [connected, status.live_services, status.permissions, hostPlatform]);
 
   const filteredLogs = useMemo(() => {
     const q = logSearch.trim().toLowerCase();
@@ -344,6 +442,12 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
           text.includes('[竞技场建议]') ||
           text.includes('[策略推荐]') ||
           text.includes('[执行]') ||
+          text.includes('[操作确认]') ||
+          text.includes('[推荐]') ||
+          text.includes('[盒子') ||
+          text.includes('本局算法') ||
+          text.includes('换牌') ||
+          lvl === 'EXEC' ||
           lvl === 'WARN' ||
           lvl === 'ERROR';
         if (!isArenaLine) return false;
@@ -388,27 +492,33 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
   );
 
   const draftSourceOptions = useMemo(
-    () => [
-      { label: 'HSReplay 公开数据', value: 'hsreplay' as ArenaDraftSource },
-      {
-        label: hsboxDraftEnabled ? '网易炉石盒子 (DOM)' : '网易炉石盒子（仅 Windows）',
-        value: 'hsbox' as ArenaDraftSource,
-        disabled: !hsboxDraftEnabled,
-      },
-    ],
+    () =>
+      hsboxDraftEnabled
+        ? [
+            { label: '网易炉石盒子', value: 'hsbox' as ArenaDraftSource },
+            { label: 'HSReplay 公开数据', value: 'hsreplay' as ArenaDraftSource },
+          ]
+        : [
+            { label: 'HSReplay 公开数据', value: 'hsreplay' as ArenaDraftSource },
+            {
+              label: '网易炉石盒子（仅 Windows）',
+              value: 'hsbox' as ArenaDraftSource,
+              disabled: true,
+            },
+          ],
     [hsboxDraftEnabled]
   );
 
   const scopeOptions = useMemo(
     () => [
-      { label: '仅自动选完 30 张', value: 'draft_only' },
+      { label: '仅选牌实测（30 张）', value: 'draft_only' },
       {
-        label: autoBattleEnabled ? '选牌 + 自动对战' : '选牌 + 自动对战（macOS 暂不开放）',
+        label: canAutoBattle ? '选牌 + 对局实测' : '选牌 + 对局实测（仅支持网易盒子）',
         value: 'full',
-        disabled: !autoBattleEnabled,
+        disabled: !canAutoBattle,
       },
     ],
-    [autoBattleEnabled]
+    [canAutoBattle]
   );
 
   const manaCurve = runner?.mana_curve || {};
@@ -421,13 +531,21 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
 
   return (
     <div>
-      {isWin && status.is_admin === false && status.hs_elevated === true && (
+      {isWin && status.is_admin === false && (status.hs_elevated === true || usingBoxSource) && (
         <Alert
           type="warning"
           showIcon
           style={{ marginBottom: 14, borderRadius: 12 }}
-          message="检测到《炉石传说》正以管理员身份运行"
-          description="受 Windows UIPI 限制，标准权限无法向管理员游戏窗口发送点击；只读选牌助手可直接使用，自动点击挂机请先以管理员重启。"
+          message={
+            status.hs_elevated === true
+              ? '检测到《炉石传说》正以管理员身份运行'
+              : '盒子模式建议按需提权以兼容炉石盒子管理员悬浮层'
+          }
+          description={
+            status.hs_elevated === true
+              ? '受 Windows UIPI 限制，标准权限无法向管理员游戏窗口传递交互事件；只读选牌助手可直接使用，AI 实测请先以管理员重启。'
+              : '网易炉石盒子（HSAng.exe）以管理员权限运行，其悬浮层可能拦截标准权限交互事件；建议点击右侧以管理员重启后再启动竞技场实测。'
+          }
           action={
             <Button size="small" type="primary" onClick={() => void handleRelaunchAsAdmin()}>
               以管理员重启
@@ -441,8 +559,8 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
           type="info"
           showIcon
           style={{ marginBottom: 14, borderRadius: 12 }}
-          message="天梯对战挂机或天梯只读推荐正在运行中"
-          description="为防止鼠标控制冲突，启动竞技场自动选牌前请先在「天梯」页停止当前任务。"
+          message="天梯 AI 实测或只读推理参考正在运行中"
+          description="为防止窗口交互冲突，启动竞技场实测前请先在「天梯」页停止当前任务。"
         />
       )}
 
@@ -495,12 +613,17 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                       {runner.hero_class_zh}
                     </Tag>
                   )}
+                  {isActiveAuto && stopAfterGame && (
+                    <Tag bordered={false} color="warning" style={{ margin: 0, fontSize: 11.5 }}>
+                      本局后停止
+                    </Tag>
+                  )}
                 </div>
                 <div style={{ marginTop: 3, fontSize: 12, color: 'var(--hs-text-secondary)' }}>
                   {runner?.stage_note ||
                     (effectiveAutoBattle
-                      ? '全流程：选英雄 → 选牌 → 点开始对战'
-                      : '仅自动选牌：选英雄 → 选满 30 张牌后停在备战页')}
+                      ? '全流程实测：选牌 → 备战 → 对局实测 → 结算衔接'
+                      : '仅选牌实测：选英雄 → 选满 30 张牌后停在备战页')}
                 </div>
               </div>
             </div>
@@ -518,7 +641,7 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                 <Trophy size={20} weight="duotone" />
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="hs-eyebrow">{autoBattleEnabled ? '构筑进度与本轮战绩' : '选牌构筑进度'}</div>
+                <div className="hs-eyebrow">{autoBattleEnabled ? '构筑进度与本轮统计' : '选牌构筑进度'}</div>
                 <div className="hs-metric-value">
                   {draftedCount} / 30 张
                   {autoBattleEnabled && (
@@ -538,8 +661,8 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                 </div>
                 <div style={{ marginTop: 3, fontSize: 12, color: 'var(--hs-text-secondary)' }}>
                   {autoBattleEnabled
-                    ? `已自动选牌 ${runner?.picks_made ?? 0} 次 · 对战完成 ${runner?.matches_played ?? 0} 场`
-                    : `已自动选牌 ${runner?.picks_made ?? 0} 次 · 选满 30 张后停在备战页`}
+                    ? `已选牌 ${runner?.picks_made ?? 0} 次 · 对战完成 ${runner?.matches_played ?? 0} 场`
+                    : `已选牌 ${runner?.picks_made ?? 0} 次 · 选满 30 张后停在备战页`}
                 </div>
               </div>
             </div>
@@ -565,26 +688,28 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                   <div className="hs-eyebrow">
-                    {effectiveDraftSource === 'hsbox' ? '选牌数据源 (网易炉石盒子)' : '选牌数据源 (HSReplay 公开数据)'}
+                    {effectiveDraftSource === 'hsbox' ? '网易炉石盒子 · 选牌与对战' : '选牌数据源 (HSReplay 公开数据)'}
                   </div>
-                  {effectiveDraftSource === 'hsreplay' && (
-                    <Tooltip title="立即从公开接口重新拉取最新竞技场单卡胜率与传说组合包映射">
-                      <Button
-                        type="text"
-                        size="small"
-                        loading={busyAction === 'refresh_stats'}
-                        icon={<ArrowsClockwise size={13} />}
-                        onClick={() => void handleRefreshPublicStats()}
-                        style={{ height: 20, padding: '0 4px', fontSize: 11.5 }}
-                      >
-                        刷新
-                      </Button>
-                    </Tooltip>
-                  )}
+                  <Tooltip title="立即从公开接口重新拉取最新竞技场单卡胜率与传说组合包映射">
+                    <Button
+                      type="text"
+                      size="small"
+                      loading={busyAction === 'refresh_stats'}
+                      icon={<ArrowsClockwise size={13} />}
+                      onClick={() => void handleRefreshPublicStats()}
+                      style={{ height: 20, padding: '0 4px', fontSize: 11.5 }}
+                    >
+                      刷新
+                    </Button>
+                  </Tooltip>
                 </div>
                 <div className="hs-metric-value" style={{ fontSize: 17 }}>
                   {effectiveDraftSource === 'hsbox'
-                    ? '网易炉石盒子 DOM'
+                    ? status.box_status?.running && status.box_status?.cdp_ready
+                      ? '盒子 DOM 已就绪'
+                      : status.box_status?.running
+                        ? '盒子已运行（未开 DOM）'
+                        : '炉石盒子未启动'
                     : pubStats?.loaded
                       ? `${pubStats.card_count} 卡 · ${pubStats.package_count} 传说包`
                       : pubStats?.warming
@@ -593,7 +718,9 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                 </div>
                 <div style={{ marginTop: 3, fontSize: 12, color: 'var(--hs-text-secondary)' }}>
                   {effectiveDraftSource === 'hsbox'
-                    ? 'Windows 端通过炉石盒子 DOM / 公开接口协同选牌'
+                    ? pubStats?.loaded
+                      ? `选牌库 ${pubStats.card_count} 卡 / ${pubStats.package_count} 包 · 对战直读盒子 DOM`
+                      : '对局阶段复用天梯网易炉石盒子 DOM 直读出牌推荐'
                     : pubStats?.loaded
                       ? `来源：${pubStats.source === 'network' ? '实时公开接口' : '本地 24h 缓存'}${
                           pubStats.data_source_label ? ` · ${pubStats.data_source_label}` : ''
@@ -602,7 +729,7 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                         }${
                           pubStats.meta_period_id ? ` · 赛季 #${pubStats.meta_period_id}` : ''
                         }`
-                      : '无网时自动降级本地 cards.json 评分'}
+                      : '无网时回退至本地 cards.json 评分'}
                 </div>
               </div>
             </div>
@@ -630,14 +757,14 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                   <>
                     <Robot size={14} weight="fill" style={{ color: 'var(--hs-accent)' }} />
                     <span style={{ color: 'var(--hs-accent)' }}>
-                      {effectiveAutoBattle ? '竞技场全自动挂机运行中' : '竞技场自动选牌运行中'}
+                      {effectiveAutoBattle ? '竞技场全流程实测中' : '竞技场选牌实测中'}
                     </span>
                   </>
                 ) : (
                   <span>
                     {autoBattleEnabled
-                      ? '竞技场运行模式（全自动 / 只读选牌）'
-                      : '竞技场选牌模式（自动选牌 / 只读选牌）'}
+                      ? '竞技场模式（AI 实测 / 只读选牌）'
+                      : '竞技场选牌模式（选牌实测 / 只读选牌）'}
                   </span>
                 )}
               </span>
@@ -665,11 +792,11 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                       {busyAction === 'start'
                         ? '启动中…'
                         : effectiveAutoBattle
-                          ? '开始竞技场挂机'
-                          : '开始自动选牌'}
+                          ? '开始竞技场实测'
+                          : '开始选牌实测'}
                     </span>
                     <span className="hs-mode-sub">
-                      {effectiveAutoBattle ? '自动选牌 + 点开始对战' : '自动选英雄与 30 张牌，选完停在备战页'}
+                      {effectiveAutoBattle ? '选牌 + 对局实测 + 结算衔接' : '按评分选英雄与 30 张牌，选完停在备战页'}
                     </span>
                   </span>
                 </button>
@@ -710,25 +837,25 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                   onClick={() => void handleStopArena('now')}
                   style={{ flex: 1, height: 48, fontWeight: 700, borderRadius: 11 }}
                 >
-                  {effectiveAutoBattle ? '立即停止竞技场' : '停止自动选牌'}
+                  {effectiveAutoBattle ? '停止竞技场实测' : '停止选牌实测'}
                 </Button>
                 {effectiveAutoBattle && (
                   <Button
                     size="large"
-                    type={runner?.stop_after_game ? 'primary' : 'default'}
-                    ghost={Boolean(runner?.stop_after_game)}
+                    type={stopAfterGame ? 'primary' : 'default'}
+                    ghost={stopAfterGame}
                     loading={
                       busyAction === 'stop_after_game' || busyAction === 'stop_cancel_after_game'
                     }
                     icon={<Timer size={17} weight="duotone" />}
                     onClick={() =>
                       void handleStopArena(
-                        runner?.stop_after_game ? 'cancel_after_game' : 'after_game'
+                        stopAfterGame ? 'cancel_after_game' : 'after_game'
                       )
                     }
                     style={{ height: 48, borderRadius: 11, fontWeight: 600 }}
                   >
-                    {runner?.stop_after_game ? '取消本局停止' : '本局后停止'}
+                    {stopAfterGame ? '取消本局停止' : '本局后停止'}
                   </Button>
                 )}
               </div>
@@ -755,10 +882,10 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <div className="hs-eyebrow" style={{ marginBottom: 0 }}>
                 <Sword size={14} weight="bold" style={{ color: 'var(--hs-accent)' }} />
-                <span>{autoBattleEnabled ? '竞技场选牌与对战参数' : '竞技场选牌配置'}</span>
+                <span>{canAutoBattle ? '竞技场选牌与对战配置' : '竞技场选牌配置'}</span>
               </div>
               <Tag bordered={false} color="processing" style={{ margin: 0, fontSize: 11.5 }}>
-                {isWin ? 'Windows · HSReplay / 盒子 DOM' : 'macOS · 仅支持普通竞技场选牌'}
+                {isWin ? 'Windows · 网易炉石盒子 DOM / HSReplay' : 'macOS · HSReplay 选牌'}
               </Tag>
             </div>
 
@@ -766,6 +893,233 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
               className={hydrated ? undefined : 'hs-segmented-no-motion'}
               style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
             >
+              {/* 1. 选牌与对战来源（Windows 默认网易炉石盒子） */}
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'var(--hs-card-elevated)',
+                  border: '1px solid var(--hs-shell-ring)',
+                  minWidth: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--hs-text-secondary)', marginBottom: 6 }}>
+                    竞技场数据源
+                  </div>
+                  <Segmented
+                    block
+                    disabled={isRunning}
+                    value={effectiveDraftSource}
+                    onChange={(val) => {
+                      if (val === 'hsbox' && !hsboxDraftEnabled) return;
+                      const nextSource = val as ArenaDraftSource;
+                      void handleUpdateConfig(
+                        nextSource === 'hsreplay'
+                          ? { draft_source: 'hsreplay', auto_battle: false }
+                          : { draft_source: 'hsbox', combat_strategy: 'hsbox' }
+                      );
+                    }}
+                    options={draftSourceOptions}
+                  />
+                </div>
+
+                {/* 启动盒子控制栏置顶展示（对齐天梯盒子 DOM 面板） */}
+                {usingBoxSource && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 9,
+                      background: 'var(--hs-card-bg)',
+                      border: '1px solid var(--hs-shell-ring)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 9,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                      }}
+                    >
+                      <Space size={6} wrap>
+                        <Tag
+                          bordered={false}
+                          color={status.box_status?.running ? 'success' : 'warning'}
+                          style={{ margin: 0, fontSize: 11.5 }}
+                        >
+                          {status.box_status?.running ? '炉石盒子已运行' : '炉石盒子未启动'}
+                        </Tag>
+                        <Tag
+                          bordered={false}
+                          color={status.box_status?.cdp_ready ? 'success' : 'processing'}
+                          style={{ margin: 0, fontSize: 11.5 }}
+                        >
+                          {status.box_status?.cdp_ready
+                            ? 'DOM 通道已就绪'
+                            : 'DOM 通道未监听'}
+                        </Tag>
+                        {status.box_dom?.enabled === false && (
+                          <Tag bordered={false} color="warning" style={{ margin: 0, fontSize: 11.5 }}>
+                            当前为 OCR（点启动盒子切回 DOM）
+                          </Tag>
+                        )}
+                      </Space>
+                      <Text type="secondary" style={{ fontSize: 11.5 }}>
+                        局内对战固定使用网易炉石盒子 DOM
+                      </Text>
+                    </div>
+
+                    <Space size={8} wrap>
+                      <Button
+                        type="primary"
+                        size="small"
+                        icon={<Play size={13} weight="fill" />}
+                        loading={busyAction === 'launch_box'}
+                        disabled={!connected || isRunning || Boolean(busyAction)}
+                        onClick={() => void handleLaunchBox()}
+                      >
+                        启动盒子
+                      </Button>
+                      <Space size={4} align="center">
+                        <Popconfirm
+                          title="完全退出炉石盒子？"
+                          description="会结束炉石盒子并清理属于该安装的残留进程。"
+                          okText="退出盒子"
+                          cancelText="取消"
+                          okButtonProps={{ danger: true }}
+                          onConfirm={handleQuitBox}
+                        >
+                          <Button
+                            size="small"
+                            danger
+                            icon={<Stop size={13} />}
+                            loading={busyAction === 'close_box'}
+                            disabled={!connected || isRunning || Boolean(busyAction)}
+                          >
+                            退出盒子
+                          </Button>
+                        </Popconfirm>
+                        <Tooltip title="如果盒子一直卡死或启动不了，请先点击「退出盒子」清理残留进程，再重新启动。">
+                          <span
+                            role="img"
+                            aria-label="退出盒子说明"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              color: 'var(--hs-text-muted)',
+                              cursor: 'help',
+                              padding: '0 2px',
+                            }}
+                          >
+                            <Question size={14} />
+                          </span>
+                        </Tooltip>
+                      </Space>
+                      <Button
+                        size="small"
+                        loading={busyAction === 'align_window'}
+                        disabled={!connected || isRunning || Boolean(busyAction)}
+                        onClick={() => void handleAlignWindow()}
+                      >
+                        对齐 1920×1080
+                      </Button>
+                    </Space>
+
+                    {hsWindowMismatch && hsWindowSize && (
+                      <Alert
+                        showIcon
+                        type="warning"
+                        style={{ borderRadius: 8 }}
+                        message={`炉石窗口当前为 ${hsWindowSize.width}×${hsWindowSize.height}，建议使用 1920×1080。`}
+                        action={
+                          <Button
+                            size="small"
+                            loading={busyAction === 'align_window'}
+                            disabled={isRunning || Boolean(busyAction)}
+                            onClick={() => void handleAlignWindow()}
+                          >
+                            调整为 1920×1080
+                          </Button>
+                        }
+                      />
+                    )}
+
+                    <Text type="secondary" style={{ fontSize: 11.5 }}>
+                      启动盒子后即可在竞技场开启对局实测（复用天梯盒子 DOM 读取，Windows 推荐炉石窗口设为 1920×1080）；若盒子卡死或启动不了，可先点「退出盒子」再重启。
+                    </Text>
+                  </div>
+                )}
+
+                {!usingBoxSource && (
+                  <>
+                    {hsWindowMismatch && hsWindowSize && (
+                      <Alert
+                        showIcon
+                        type="warning"
+                        style={{ borderRadius: 8 }}
+                        message={`炉石窗口当前为 ${hsWindowSize.width}×${hsWindowSize.height}，建议使用 1920×1080。`}
+                        action={
+                          <Button
+                            size="small"
+                            loading={busyAction === 'align_window'}
+                            disabled={isRunning || Boolean(busyAction)}
+                            onClick={() => void handleAlignWindow()}
+                          >
+                            调整为 1920×1080
+                          </Button>
+                        }
+                      />
+                    )}
+                    <div style={{ fontSize: 11.5, color: 'var(--hs-text-muted)' }}>
+                      {isWin
+                        ? 'HSReplay 公开胜率 + 曲线协同评分；对局实测仅支持「网易炉石盒子」模式'
+                        : 'macOS 端使用 HSReplay 公开胜率接口 + 曲线协同评分选牌（对局实测仅支持 Windows 端网易炉石盒子）'}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* 2. 实测执行范围（HSReplay 下置灰对局实测） */}
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'var(--hs-card-elevated)',
+                  border: '1px solid var(--hs-shell-ring)',
+                  minWidth: 0,
+                }}
+              >
+                <div style={{ fontSize: 12, color: 'var(--hs-text-secondary)', marginBottom: 6 }}>
+                  实测执行范围
+                </div>
+                <Segmented
+                  block
+                  disabled={isRunning}
+                  value={effectiveAutoBattle ? 'full' : 'draft_only'}
+                  onChange={(val) => {
+                    if (val === 'full' && !canAutoBattle) return;
+                    void handleUpdateConfig({ auto_battle: val === 'full', combat_strategy: 'hsbox' });
+                  }}
+                  options={scopeOptions}
+                />
+                {!canAutoBattle && (
+                  <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--hs-text-muted)' }}>
+                    {isWin
+                      ? '对局实测仅支持网易炉石盒子；当前为 HSReplay 模式，仅支持选牌实测（选满 30 张停在备战页）与只读选牌助手'
+                      : '对局实测仅支持 Windows 端网易炉石盒子；macOS 端仅支持选牌实测（选满 30 张停在备战页）与只读选牌助手'}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. 目标竞技场模式 */}
               <div
                 style={{
                   padding: '10px 12px',
@@ -794,103 +1148,7 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                   </div>
                 )}
               </div>
-
-              <div
-                style={{
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  background: 'var(--hs-card-elevated)',
-                  border: '1px solid var(--hs-shell-ring)',
-                  minWidth: 0,
-                }}
-              >
-                <div style={{ fontSize: 12, color: 'var(--hs-text-secondary)', marginBottom: 6 }}>
-                  选牌数据源
-                </div>
-                <Segmented
-                  block
-                  disabled={isRunning}
-                  value={effectiveDraftSource}
-                  onChange={(val) => {
-                    if (val === 'hsbox' && !hsboxDraftEnabled) return;
-                    void handleUpdateConfig({ draft_source: val as ArenaDraftSource });
-                  }}
-                  options={draftSourceOptions}
-                />
-                <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--hs-text-muted)' }}>
-                  {hsboxDraftEnabled
-                    ? '支持 HSReplay 公开胜率接口或网易炉石盒子 DOM 辅助选牌'
-                    : 'macOS 端仅支持 HSReplay 公开数据'}
-                </div>
-              </div>
-
-              <div
-                style={{
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  background: 'var(--hs-card-elevated)',
-                  border: '1px solid var(--hs-shell-ring)',
-                  minWidth: 0,
-                }}
-              >
-                <div style={{ fontSize: 12, color: 'var(--hs-text-secondary)', marginBottom: 6 }}>
-                  自动化执行范围
-                </div>
-                <Segmented
-                  block
-                  disabled={isRunning}
-                  value={effectiveAutoBattle ? 'full' : 'draft_only'}
-                  onChange={(val) => {
-                    if (val === 'full' && !autoBattleEnabled) return;
-                    void handleUpdateConfig({ auto_battle: val === 'full' });
-                  }}
-                  options={scopeOptions}
-                />
-                {!autoBattleEnabled && (
-                  <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--hs-text-muted)' }}>
-                    macOS 端推理模型面向天梯训练套牌，竞技场暂不开放自动对战，选满 30 张后停在备战页
-                  </div>
-                )}
-              </div>
             </div>
-
-            {autoBattleEnabled && (
-              <div
-                style={{
-                  padding: '11px 13px',
-                  borderRadius: 10,
-                  background: 'var(--hs-card-elevated)',
-                  border: '1px solid var(--hs-shell-ring)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                  <Text strong style={{ fontSize: 12.5 }}>
-                    竞技场局内出牌策略
-                  </Text>
-                  <Text type="secondary" style={{ fontSize: 11.5 }}>
-                    运行时临时接管，不会覆盖天梯保存的训练套牌配置
-                  </Text>
-                </div>
-                <Select
-                  disabled={isRunning || !effectiveAutoBattle}
-                  value={cfg.combat_strategy}
-                  style={{ width: '100%' }}
-                  options={
-                    (arenaData?.combat_strategy_options || [
-                      { key: 'hsbox', label: '网易炉石盒子（DOM / OCR 实时推荐）' },
-                      { key: 'rule:midrange', label: '内置通用 · 中速控场（推荐竞技场随机构筑）' },
-                      { key: 'rule:tempo', label: '内置通用 · 节奏抢先（高场攻与站场优先）' },
-                      { key: 'rule:aggro', label: '内置通用 · 激进快攻（直伤与抢血优先）' },
-                      { key: 'rule:control', label: '内置通用 · 稳健解场（优势交换与保血优先）' },
-                    ]).map((opt) => ({ value: opt.key, label: opt.label }))
-                  }
-                  onChange={(val) => void handleUpdateConfig({ combat_strategy: val })}
-                />
-              </div>
-            )}
 
             <div
               style={{
@@ -914,10 +1172,10 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                 <Space size={8}>
                   <Ticket size={16} weight="duotone" style={{ color: '#f59e0b' }} />
                   <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>自动使用旅店通票入场</div>
+                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>使用旅店通票入场</div>
                     <div style={{ fontSize: 11.5, color: 'var(--hs-text-muted)' }}>
                       {cfg.auto_new_ticket
-                        ? '已开启：账号有旅店通票时自动消耗入场；0 张通票时默认安全暂停'
+                        ? '已开启：账号有旅店通票时消耗入场；0 张通票时默认安全暂停'
                         : '默认关闭以防误扣通票；遇到入场页时暂停等你手动点入场'}
                     </div>
                   </div>
@@ -947,13 +1205,13 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                 <Space size={8}>
                   <Ticket size={16} weight="duotone" style={{ color: '#eab308' }} />
                   <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>自动使用金币购买旅店通票</div>
+                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>使用金币兑换旅店通票</div>
                     <div style={{ fontSize: 11.5, color: 'var(--hs-text-muted)' }}>
                       {cfg.auto_buy_ticket_gold
-                        ? `已开启：0 张通票时自动点「获取更多」并用 ${
+                        ? `已开启：0 张通票时点「获取更多」并用 ${
                             effectiveArenaMode === 'underground' ? '300 / 150' : '150'
                           } 金币购票入场（绝不触碰符文石，金币不足立即停）`
-                        : `默认关闭；开启后 0 张通票时自动用 ${
+                        : `默认关闭；开启后 0 张通票时用 ${
                             effectiveArenaMode === 'underground' ? '300 / 150' : '150'
                           } 金币买票（严禁符文石/现金）`}
                     </div>
@@ -1277,11 +1535,18 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                     已选套牌法力曲线 ({draftedCount} / 30)
                   </Text>
                 </Space>
-                {runner?.draft_mode_log && (
-                  <Tag bordered={false} style={{ margin: 0, fontSize: 11 }}>
-                    {runner.draft_mode_log}
-                  </Tag>
-                )}
+                <Space size={6}>
+                  {!isRunning && draftedCount > 0 && (
+                    <Tag bordered={false} color="success" style={{ margin: 0, fontSize: 11 }}>
+                      日志实时同步
+                    </Tag>
+                  )}
+                  {runner?.draft_mode_log && (
+                    <Tag bordered={false} style={{ margin: 0, fontSize: 11 }}>
+                      {DRAFT_MODE_LABELS[runner.draft_mode_log] || runner.draft_mode_log}
+                    </Tag>
+                  )}
+                </Space>
               </div>
 
               <div
@@ -1325,7 +1590,7 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                 })}
               </div>
 
-              {runner?.deck_rows && runner.deck_rows.length > 0 && (
+              {runner?.deck_rows && runner.deck_rows.length > 0 ? (
                 <div
                   style={{
                     marginTop: 10,
@@ -1348,6 +1613,10 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                       {row.count > 1 && <span style={{ marginLeft: 4, fontWeight: 700 }}>×{row.count}</span>}
                     </Tag>
                   ))}
+                </div>
+              ) : (
+                <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--hs-text-muted)' }}>
+                  进入炉石「竞技模式」或选牌后将从炉石日志实时同步构筑进度、职业战绩与法力曲线（无需先点开始）
                 </div>
               )}
             </div>
@@ -1392,7 +1661,7 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                   onChange={(e) => setLogSearch(e.target.value)}
                   style={{ width: 120, borderRadius: 7 }}
                 />
-                <Tooltip title="自动滚动到底部">
+                <Tooltip title="跟随滚动到底部">
                   <Switch
                     size="small"
                     checked={autoScroll}
@@ -1487,14 +1756,12 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
         <Space size={6}>
           <CheckCircle size={13.5} weight="fill" style={{ color: 'var(--hs-emerald)' }} />
           <span>
-            {effectiveDraftSource === 'hsbox'
-              ? '网易炉石盒子 DOM + HSReplay 公开数据 · 视觉日志双通道感知 (Arena.log + OCR)'
-              : '普通竞技场选牌 · HSReplay 公开数据 + 本地 24h 缓存 · 视觉日志双通道感知 (Arena.log + OCR)'}
+            操作层搬运自前人开源项目（作者未自行生产）· 视觉日志双通道感知 (Arena.log + OCR) · 仅限技术学习交流
           </span>
         </Space>
         <Space size={6}>
           <ShieldWarning size={13.5} />
-          <span>随时按 {stopHotkeySpaced} 全局急停接管鼠标</span>
+          <span>随时按 {stopHotkeySpaced} 立即中止当前实测</span>
         </Space>
       </div>
     </div>

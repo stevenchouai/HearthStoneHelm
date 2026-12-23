@@ -29,13 +29,13 @@ export function parseLatestStrategy(
   };
   for (let i = logs.length - 1; i >= 0; i--) {
     const line = textOf(logs[i]);
-    if (/The last game last for|自动化结束|正在匹配对手|等待对手操作|对手回合开始/.test(line)) break;
+    if (/The last game last for|AI 实测结束|自动化结束|正在匹配对手|等待对手操作|对手回合开始/.test(line)) break;
     if (/\[(策略换牌|换牌推荐)\]/.test(line)) {
       plan.mulliganSummary = line.replace(/^.*\[(策略换牌|换牌推荐)\]\s*/, '');
       break;
     }
-    const isPilotStrategy = line.includes('[策略推荐]');
-    const isBoxRecommendation = allowBoxFallback && line.includes('[推荐]') && !isPilotStrategy;
+    const isPilotStrategy = line.includes('[策略推荐]') && !line.includes('[策略推荐][竞技场]');
+    const isBoxRecommendation = allowBoxFallback && line.includes('[推荐]') && !isPilotStrategy && !line.includes('[竞技场]');
     if (!isPilotStrategy && !isBoxRecommendation) continue;
     if (isPilotStrategy && /动作实体已失效|等待下一帧重算/.test(line)) continue;
     if (isBoxRecommendation) {
@@ -105,7 +105,7 @@ function standbyPresentation(
   if (!automatic) {
     return {
       phase: '备战待命',
-      hint: '进入对局后将自动展示实时打法推荐',
+      hint: '进入对局后将实时展示打法推荐',
     };
   }
   if (status.starting && !status.running) {
@@ -127,7 +127,7 @@ function standbyPresentation(
     case 'Leave HS':
       return { phase: '等待炉石', hint: '等待炉石传说窗口就绪…' };
     case 'Error':
-      return { phase: '状态恢复', hint: '正在检测画面并尝试自动恢复…' };
+      return { phase: '状态恢复', hint: '正在检测画面并尝试恢复状态…' };
     default:
       return {
         phase: status.match?.state_label || status.state_label || '备战中',
@@ -139,21 +139,36 @@ function standbyPresentation(
 export function matchView(status: StatusSnapshot | null, logs: LogEntry[]) {
   const match = status?.match;
   const isStandby = Boolean(match?.standby);
-  const active = Boolean(status?.running || status?.starting || status?.advising);
+  const isArenaMatch = Boolean(match?.arena);
+  const active = Boolean(
+    status?.running || status?.starting || status?.advising || (isArenaMatch && status?.arena?.running)
+  );
   if (!match || !active || (!status?.in_game && !isStandby)) return null;
-  const automatic = Boolean((status.running || status.starting) && !status.advising);
-  const isBoxMode = status.strategy.key === 'hsbox';
-  const isSdkStrategy = /^(?:rule|ext|http):/.test(status.strategy.key);
-  const deckLabel = isBoxMode
-    ? status.box_dom?.enabled === false
-      ? '盒子 OCR'
-      : '盒子 DOM'
-    : isSdkStrategy && status.strategy.label
-      ? status.strategy.label
-          .replace(/^(?:外部策略|内置规则|远程策略)\s*·\s*/, '')
-          .replace(/\s+v\d[\w.-]*$/, '')
-          .trim() || status.strategy.key
-      : status.strategy.key.replace(/^hearthpilot:/, '');
+  const automatic = isArenaMatch
+    ? Boolean(status.arena?.running && !status.arena?.advising_only)
+    : Boolean((status.running || status.starting) && !status.advising);
+  const effectiveStrategyKey = isArenaMatch
+    ? String(match.combat_strategy || status.arena?.combat_strategy || status.strategy?.key || 'rule:midrange')
+    : status.strategy.key;
+  const isBoxMode = effectiveStrategyKey === 'hsbox';
+  const isSdkStrategy = /^(?:rule|ext|http):/.test(effectiveStrategyKey);
+  const arenaHero = status.arena?.hero_class_zh ? `竞技场 · ${status.arena.hero_class_zh}` : '竞技场对战';
+  const boxModeSuffix = status.box_dom?.enabled === false ? '盒子 OCR' : '盒子 DOM';
+  const deckLabel = isArenaMatch
+    ? isBoxMode
+      ? `${arenaHero} · ${boxModeSuffix}`
+      : arenaHero
+    : isBoxMode
+      ? boxModeSuffix
+      : isSdkStrategy && status.strategy?.label
+        ? status.strategy.label
+            .replace(/^(?:外部策略|内置规则|远程策略)\s*·\s*/, '')
+            .replace(/\s+v\d[\w.-]*$/, '')
+            .trim() || effectiveStrategyKey
+        : effectiveStrategyKey.replace(/^hearthpilot:/, '');
+  const stopAfterGame = Boolean(
+    isArenaMatch ? (match.stop_after_game ?? status.arena?.stop_after_game) : status.stop_after_game
+  );
 
   if (isStandby) {
     const fsmState = match.fsm_state || status.state || '';
@@ -173,6 +188,8 @@ export function matchView(status: StatusSnapshot | null, logs: LogEntry[]) {
     }
     return {
       id: match.id,
+      arena: isArenaMatch,
+      stopAfterGame,
       standby: true,
       statusHint: hint,
       automatic,
@@ -187,7 +204,20 @@ export function matchView(status: StatusSnapshot | null, logs: LogEntry[]) {
     };
   }
 
-  const current = logs.filter(entry => entry.match_id === match.id);
+  let current: LogEntry[];
+  if (isArenaMatch) {
+    let startIdx = Math.max(0, logs.length - 160);
+    for (let i = logs.length - 1; i >= 0; i--) {
+      const line = textOf(logs[i]);
+      if (/本局算法[：:]|\[执行\]\[竞技场\]\s*点击「开始」/.test(line)) {
+        startIdx = i + 1;
+        break;
+      }
+    }
+    current = logs.slice(startIdx).filter((entry) => !textOf(entry).includes('[竞技场]'));
+  } else {
+    current = logs.filter((entry) => entry.match_id === match.id);
+  }
   const opponent = !match.mulligan && match.our_turn === false;
   let plan = parseLatestStrategy(current, { allowBoxFallback: isBoxMode });
   if (!automatic && plan.timestamp && !match.recommendation) plan = parseLatestStrategy([]);
@@ -230,6 +260,8 @@ export function matchView(status: StatusSnapshot | null, logs: LogEntry[]) {
   }
   return {
     id: match.id,
+    arena: isArenaMatch,
+    stopAfterGame,
     standby: false,
     statusHint: '',
     automatic,
@@ -315,7 +347,7 @@ function arenaEventRows(arenaLogs: LogEntry[], standby: boolean, automatic: bool
     const recMatch = line.match(
       /\[(?:策略推荐\]\[竞技场|竞技场建议)\]\s*(\S+)\s*第\s*(\d+)\s*抓.*→\s*推荐「([^」]+)」/,
     );
-    const matchEnd = line.match(/\[竞技场\]\s*对局结束（([^）]+)）/);
+    const matchEnd = line.match(/\[竞技场\]\s*(?:第\s*\d+\s*局)?对局结束（([^）]+)）/);
     if (statsMatch) {
       text = `胜率库就绪（${statsMatch[1]}卡/${statsMatch[2]}包）`;
     } else if (/已自动降级为本地/.test(line)) {
@@ -381,6 +413,40 @@ function arenaPhasePresentation(
       statusHint: automatic ? '正在检查旅店通票与金币入场…' : '等待进入竞技场选牌画面…',
     };
   }
+  if (draftPhase === 'READY_UP') {
+    return {
+      standby: true,
+      phaseLabel: '备战就绪',
+      statusHint: arena.stop_after_game
+        ? '已预约本局后停止，即将停在备战页'
+        : arena.auto_battle
+          ? '套牌就绪，准备点击「开始」进入对局…'
+          : '30/30 选牌完成，停在备战页',
+    };
+  }
+  if (draftPhase === 'MATCHING') {
+    return {
+      standby: true,
+      phaseLabel: '匹配对手',
+      statusHint: '正在搜寻竞技场对手，请稍候…',
+    };
+  }
+  if (draftPhase === 'POST_GAME') {
+    return {
+      standby: true,
+      phaseLabel: '对局结算',
+      statusHint: arena.stop_after_game
+        ? '本局已结束，结算后将优雅停止…'
+        : '正在结算本局并准备下一场…',
+    };
+  }
+  if (draftPhase === 'REWARDS') {
+    return {
+      standby: true,
+      phaseLabel: '领取奖励',
+      statusHint: '本轮竞技场结束，正在结算奖励…',
+    };
+  }
   if (draftPhase === 'ENTERING') {
     if (arena.starting && !arena.running) {
       return { standby: true, phaseLabel: '准备中', statusHint: '正在初始化公开胜率库与选牌状态…' };
@@ -396,7 +462,7 @@ function arenaPhasePresentation(
         return {
           standby: true,
           phaseLabel: automatic ? '备战中' : '备战待命',
-          statusHint: automatic ? '正在识别炉石竞技场画面…' : '进入选牌画面后将自动展示实时评分',
+          statusHint: automatic ? '正在识别炉石竞技场画面…' : '进入选牌画面后将实时展示评分',
         };
     }
   }
@@ -445,6 +511,7 @@ export function overlayView(status: StatusSnapshot | null, logs: LogEntry[]) {
       statusHint,
       statusDetail: (arena.stage_note || '').trim(),
       automatic,
+      stopAfterGame: Boolean(arena.stop_after_game),
       deck,
       dockRight: arena.draft_source === 'hsbox',
       window: draft.window,

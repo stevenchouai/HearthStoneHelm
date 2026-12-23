@@ -328,7 +328,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
             title: '需要管理员权限启动炉石盒子',
             content:
               res.error ||
-              '网易炉石盒子（HSAng.exe）需要管理员权限启动或重启。是否现在以管理员身份重启炉石星舵？',
+              '网易炉石盒子（HSAng.exe）需要管理员权限启动或重启。是否现在以管理员身份重启 HPC？',
             okText: '以管理员重启',
             cancelText: '暂不提权',
             onOk: () => handleRelaunchAsAdmin(),
@@ -408,7 +408,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
         setAlwaysRunAsAdmin(res.alwaysRunAsAdmin);
         message.success(
           res.alwaysRunAsAdmin
-            ? '已开启「始终以管理员身份启动」（可在定时与系统或托盘菜单随时关闭）'
+            ? '已开启「始终以管理员身份启动」（可在计划与系统或托盘菜单随时关闭）'
             : '已关闭「始终以管理员身份启动」'
         );
       }
@@ -481,16 +481,16 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
             title: '需要按需申请管理员权限',
             content:
               res.error ||
-              '检测到《炉石传说》正以管理员身份运行，需要以管理员权限重启炉石星舵后才能执行键鼠控制。是否立即提权重启？',
+              '检测到《炉石传说》正以管理员身份运行，需要以管理员权限重启 HPC 后才能执行交互适配。是否立即提权重启？',
             okText: '以管理员重启',
             cancelText: '取消',
             onOk: () => handleRelaunchAsAdmin(),
           });
         } else {
-          message.error(res.error || '启动挂机失败');
+          message.error(res.error || '启动 AI 实测失败');
         }
       } else {
-        message.success(res.message || `已启动全自动挂机：${currentDeckCleanName}`);
+        message.success(res.message || `已启动 AI 实测：${currentDeckCleanName}`);
         await onRefreshStatus();
       }
     } catch (err) {
@@ -563,7 +563,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
         setClassFilter('ALL');
         setCopiedDeckCode(false);
       }
-      const deckSuffix = res.synced_deck_name ? `，并自动联动套牌「${res.synced_deck_name}」` : '';
+      const deckSuffix = res.synced_deck_name ? `，并同步联动套牌「${res.synced_deck_name}」` : '';
       message.success(`已切换当前推理模型为「${res.active_model?.display_name || ''}」${deckSuffix}`);
       setModelModalOpen(false);
       await onRefreshStatus();
@@ -591,7 +591,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
     if (isCustomEngineActive && activeEnginePath) {
       const normalized = activeEnginePath.replace(/[\\/]+$/, '');
       const parts = normalized.split(/[\\/]/);
-      return parts[parts.length - 1] || '自定义魔改引擎';
+      return parts[parts.length - 1] || '自定义实验引擎';
     }
     return '内置官方 HearthPilot';
   }, [activeCustomEngine, isCustomEngineActive, activeEnginePath]);
@@ -643,15 +643,15 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
     try {
       const result = await api.setAdvisor(!advising, advisorStrategy);
       if (!result.ok) {
-        message.error(result.error || 'AI 提示模式切换失败');
+        message.error(result.error || '只读推理参考切换失败');
         return;
       }
       message.success(
-        result.message || (!advising ? '已开启只读 AI 提示浮窗，请在炉石中自行对战' : '已关闭只读 AI 提示')
+        result.message || (!advising ? '已开启只读推理参考浮窗，程序不触碰鼠标' : '已关闭只读推理参考')
       );
       await onRefreshStatus();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : 'AI 提示模式切换失败');
+      message.error(err instanceof Error ? err.message : '只读推理参考切换失败');
     } finally {
       setBusyAction(null);
     }
@@ -667,7 +667,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
         } else {
           message.info(
             res.message ||
-              (mode === 'cancel_after_game' ? '已取消本局后停止，自动化将继续运行' : '已设置本局结束后自动停止')
+              (mode === 'cancel_after_game' ? '已取消本局后停止，AI 实测将继续运行' : '已设置本局结束后停止')
           );
           await onRefreshStatus();
         }
@@ -675,7 +675,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
       }
       const res = await forceStopAutomation({
         onEscalate: () => {
-          message.warning('挂机线程响应超时，正在强制终止并重启后端引擎…');
+          message.warning('实测线程响应超时，正在强制终止并重启后端引擎…');
         },
       });
       if (!res.ok) {
@@ -684,7 +684,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
         message.success(res.message);
         await onRefreshStatus();
       } else {
-        message.info(res.message || '已停止挂机');
+        message.info(res.message || '已停止 AI 实测');
         await onRefreshStatus();
       }
     } catch (err) {
@@ -699,13 +699,13 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
     try {
       const res = await api.concedeNow();
       if (!res.ok) {
-        message.error(res.error || '认输执行失败');
+        message.error(res.error || '结束当局执行失败');
       } else {
-        message.success(res.message || '已发送当局认输指令');
+        message.success(res.message || '已发送结束当局指令');
         await onRefreshStatus();
       }
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '认输指令异常');
+      message.error(err instanceof Error ? err.message : '结束当局指令异常');
     } finally {
       setBusyAction(null);
     }
@@ -883,6 +883,28 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
         style={{
           display: 'flex',
           alignItems: 'center',
+          gap: 8,
+          padding: '7px 12px',
+          marginBottom: 12,
+          borderRadius: 10,
+          background: 'var(--hs-card-elevated)',
+          border: '1px solid var(--hs-shell-ring)',
+          fontSize: 12,
+          color: 'var(--hs-text-secondary)',
+          lineHeight: 1.5,
+        }}
+      >
+        <ShieldWarning size={15} weight="fill" style={{ color: '#f59e0b', flexShrink: 0 }} />
+        <span>
+          <Text strong style={{ fontSize: 12 }}>技术学习声明：</Text>
+          作者出于学习 AI、机器学习与 Electron 桌面技术构建本项目；操作层完全基于前人开源项目（作者未自行生产操作层代码）；永久免费开源，
+          <Text strong style={{ fontSize: 12 }}>绝不接受任何金钱、付费或赞赏</Text>。
+        </span>
+      </div>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
           gap: 10,
@@ -927,9 +949,9 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
         <Text type="secondary" style={{ fontSize: 12 }}>
           {cockpitMode === 'arena'
             ? isWin
-              ? '普通竞技场自动选牌 / 只读选牌助手与对战（支持 HSReplay 公开数据与网易炉石盒子 DOM）'
-              : '普通竞技场自动选牌与只读选牌助手（macOS 仅支持 HSReplay 公开数据，暂不开放自动对战）'
-            : 'HearthPilot / 炉石盒子 / 开放 SDK 传统对战全自动挂机与只读推荐'}
+              ? '普通竞技场选牌评估、只读选牌助手与 AI 实测（对局实测支持网易炉石盒子 DOM）'
+              : '普通竞技场选牌评估与只读选牌助手（macOS 使用 HSReplay 公开数据）'
+            : 'HearthPilot / 外部适配器 / 开放 SDK 实景 AI 评测与只读推理参考'}
         </Text>
       </div>
 
@@ -956,8 +978,8 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
           }
           description={
             status.hs_elevated === true
-              ? '受 Windows UIPI 保护限制，标准权限无法向管理员权限游戏窗口发送鼠标点击，请按需提权后开始挂机。'
-              : '网易炉石盒子（HSAng.exe）以管理员权限运行，其悬浮层可能拦截标准权限的鼠标点击；点击右侧按钮按需以管理员身份重启即可稳定挂机。'
+              ? '受 Windows UIPI 保护限制，标准权限无法向管理员权限游戏窗口传递鼠标交互，请按需提权后启动。'
+              : '网易炉石盒子（HSAng.exe）以管理员权限运行，其悬浮层可能拦截标准权限交互事件；点击右侧按钮按需以管理员身份重启即可正常调试。'
           }
           action={
             <Space direction="vertical" size={6} align="end">
@@ -985,7 +1007,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
           closable
           style={{ marginBottom: 14, borderRadius: 12 }}
           message="当前以标准权限运行（启动免 UAC 弹窗）"
-          description="常规训练、评测、只读推荐及标准权限下的 HearthPilot 挂机均可直接使用；使用炉石盒子或控制管理员权限客户端时将按需提权。"
+          description="常规训练、离线评测、只读参考及标准权限下的 HearthPilot AI 实测均可直接使用；使用管理员权限客户端或外部适配器时将按需提权。"
           action={
             <Space direction="vertical" size={6} align="end">
               <Button size="small" onClick={() => void handleRelaunchAsAdmin()}>
@@ -1039,7 +1061,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                 </div>
                 <div style={{ marginTop: 3, fontSize: 12, color: 'var(--hs-text-secondary)' }}>
                   用时 <Text code style={{ fontSize: 11.5 }}>{formatDuration(isActiveMatch ? (status?.game_elapsed_sec || 0) : 0)}</Text>
-                  {advising ? ' · 只读 AI 提示' : status?.human_like?.enabled ? ' · 真人化已启用' : ' · 极速直驱'}
+                  {advising ? ' · 只读推理参考' : status?.human_like?.enabled ? ' · 平滑节拍已启用' : ' · 标准直驱'}
                 </div>
               </div>
             </div>
@@ -1057,10 +1079,10 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <div className="hs-eyebrow">累计战绩与胜率</div>
+                  <div className="hs-eyebrow">实测统计与胜率</div>
                   {(status?.total_games ?? 0) > 0 && (
                     <Popconfirm
-                      title="清零累计战绩？"
+                      title="清零实测统计？"
                       description="将重置跨停机累计的胜场、总场数与胜率，不影响历史日志。"
                       okText="清零"
                       cancelText="取消"
@@ -1068,7 +1090,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                         try {
                           const res = await api.resetCumulativeStats();
                           if (res.ok) {
-                            message.success('累计战绩已清零');
+                            message.success('实测统计已清零');
                             await onRefreshStatus();
                           } else {
                             message.error(res.error || '清零失败');
@@ -1115,7 +1137,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                   本次：{status?.wins ?? 0} 胜 / {status?.games ?? 0} 场
                   {status?.games ? ` (${status.win_rate}%)` : ''}
                   {' · '}
-                  自动认输 {status?.total_concede_count ?? status?.concede_count ?? 0} 场
+                  早停结束 {status?.total_concede_count ?? status?.concede_count ?? 0} 场
                 </div>
               </div>
             </div>
@@ -1144,8 +1166,8 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                 </div>
                 <div style={{ marginTop: 3, fontSize: 12, color: 'var(--hs-text-secondary)' }}>
                   {status?.concede?.enabled
-                    ? `低胜率投降 < ${status.concede.threshold}%（连低 ${status.concede_detect?.streak ?? 0}/${status.concede.rounds}）`
-                    : 'AI 低胜率自动投降未开启'}
+                    ? `低胜率早停 < ${status.concede.threshold}%（连低 ${status.concede_detect?.streak ?? 0}/${status.concede.rounds}）`
+                    : 'AI 低胜率早停未开启'}
                 </div>
               </div>
             </div>
@@ -1165,15 +1187,15 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                 {advising ? (
                   <>
                     <Eye size={14} weight="fill" style={{ color: 'var(--hs-emerald)' }} />
-                    <span style={{ color: 'var(--hs-emerald)' }}>只读 AI 提示模式运行中</span>
+                    <span style={{ color: 'var(--hs-emerald)' }}>只读推理参考模式运行中</span>
                   </>
                 ) : isRunning ? (
                   <>
                     <Robot size={14} weight="fill" style={{ color: 'var(--hs-accent)' }} />
-                    <span style={{ color: 'var(--hs-accent)' }}>全自动挂机运行中</span>
+                    <span style={{ color: 'var(--hs-accent)' }}>AI 实测运行中</span>
                   </>
                 ) : (
-                  <span>选择运行模式（操作 / 只读）</span>
+                  <span>选择评测模式（AI 实测 / 只读推理参考）</span>
                 )}
               </span>
               {status?.schedule_start && (
@@ -1197,10 +1219,10 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                   </span>
                   <span>
                     <span className="hs-mode-title">
-                      {busyAction === 'start' ? '启动中…' : '开始挂机'}
+                      {busyAction === 'start' ? '启动中…' : '开始 AI 实测'}
                     </span>
                     <span className="hs-mode-sub">
-                      {arenaRunning ? '竞技场任务运行中' : '自动操作 · 接管出牌'}
+                      {arenaRunning ? '竞技场实测运行中' : '调用上游适配层进行实景验证'}
                     </span>
                   </span>
                 </button>
@@ -1219,11 +1241,11 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                       {busyAction === 'advisor'
                         ? '切换中…'
                         : advising
-                          ? '关闭 AI 提示'
-                          : '开启 AI 提示'}
+                          ? '关闭推理参考'
+                          : '只读推理参考'}
                     </span>
                     <span className="hs-mode-sub">
-                      {arenaRunning ? '竞技场任务运行中' : advising ? '浮窗运行中 · 点击关闭' : '只读推荐 · 不操作鼠标'}
+                      {arenaRunning ? '竞技场实测运行中' : advising ? '浮窗运行中 · 点击关闭' : '仅展示模型建议 · 不交互'}
                     </span>
                   </span>
                 </button>}
@@ -1239,7 +1261,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                   onClick={() => handleStop('now')}
                   style={{ flex: 1, height: 48, fontWeight: 700, borderRadius: 11 }}
                 >
-                  立即停止挂机
+                  停止 AI 实测
                 </Button>
                 <Button
                   size="large"
@@ -1282,11 +1304,11 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
               }}
             >
               <Eye size={15} weight="duotone" style={{ color: 'var(--hs-emerald)', flexShrink: 0 }} />
-              <span>只读 AI 提示已就绪：进入炉石对局后左上角将自动弹出推荐浮窗，脚本不会触碰你的鼠标。</span>
+              <span>只读推理参考已就绪：进入炉石对局后左上角将展示推理浮窗，程序不会触碰鼠标。</span>
             </div>
           ) : (
             <div className="hs-utility-strip">
-              <Tooltip title="仅自动拉起炉石并点进「传统对战 → 选择套牌」后停住，不会启动挂机">
+              <Tooltip title="仅拉起炉石并进入「传统对战 → 选择套牌」后停住，不会启动 AI 实测">
                 <Button
                   size="small"
                   loading={busyAction === 'enter' || Boolean(status?.enter_battle?.running)}
@@ -1300,12 +1322,12 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
               </Tooltip>
               <Popconfirm
                 title="确认重启炉石传说客户端？"
-                description="会关闭炉石并清空日志后重新拉起至主界面，重启后保持待机，不会自动挂机。"
+                description="会关闭炉石并清空日志后重新拉起至主界面，重启后保持待机，不会启动 AI 实测。"
                 okText="重启炉石"
                 cancelText="取消"
                 onConfirm={handleRestartHS}
               >
-                <Tooltip title="重启炉石并回到主界面待机，不会自动启动挂机">
+                <Tooltip title="重启炉石并回到主界面待机，不会启动 AI 实测">
                   <Button
                     size="small"
                     loading={busyAction === 'restart_hs' || Boolean(status?.restart_hs?.running)}
@@ -1318,8 +1340,8 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                 </Tooltip>
               </Popconfirm>
               <Popconfirm
-                title="确认立即认输当前对局？"
-                okText="立即认输"
+                title="确认提前结束当前对局？"
+                okText="确认结束"
                 okButtonProps={{ danger: true }}
                 cancelText="取消"
                 onConfirm={handleConcedeNow}
@@ -1331,7 +1353,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                   icon={<FlagBanner size={14} weight="duotone" />}
                   style={{ borderRadius: 8 }}
                 >
-                  当局认输
+                  结束当局
                 </Button>
               </Popconfirm>
             </div>
@@ -1343,8 +1365,8 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
               style={{ marginTop: 10, borderRadius: 10 }}
               message={
                 status?.restart_hs?.running
-                  ? '正在重启炉石客户端（到达主界面后自动停住，不会启动挂机）'
-                  : '正在引导进入传统对战（到达选择套牌页后自动停住，不会启动挂机）'
+                  ? '正在重启炉石客户端（到达主界面后停住，不会启动 AI 实测）'
+                  : '正在引导进入传统对战（到达选择套牌页后停住，不会启动 AI 实测）'
               }
               action={
                 <Button
@@ -1491,8 +1513,8 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                           style={{ margin: 0 }}
                         >
                           {status?.box_status?.cdp_ready
-                            ? `DOM 端口 ${status?.box_status?.port || 9222} 就绪`
-                            : `DOM 端口 ${status?.box_status?.port || 9222} 未监听`}
+                            ? 'DOM 通道已就绪'
+                            : 'DOM 通道未监听'}
                         </Tag>
                       )}
                     </Space>
@@ -1501,7 +1523,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                         ? '纯 OCR 面板识别'
                         : status.box_dom?.ocr_fallback === false
                           ? 'DOM 直读'
-                          : 'DOM 直读（自动 OCR 兜底）'}
+                          : 'DOM 直读（支持 OCR 回退）'}
                     </Text>
                   </div>
 
@@ -1610,7 +1632,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                       color={isCustomEngineActive ? 'purple' : 'blue'}
                       style={{ margin: 0, fontSize: 11 }}
                     >
-                      {isCustomEngineActive ? '自定义魔改引擎' : '内置官方引擎'}
+                      {isCustomEngineActive ? '自定义实验引擎' : '内置官方引擎'}
                     </Tag>
                   </Space>
                   <Space size={6}>
@@ -1992,33 +2014,33 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                     {advising ? <Eye size={24} weight="duotone" /> : <Sparkle size={24} weight="duotone" />}
                   </div>
                   <Text strong style={{ fontSize: 14.5 }}>
-                    {advising ? '已开启只读 AI 提示，等待进入对局' : '等待进入我方出牌回合'}
+                    {advising ? '已开启只读推理参考，等待进入对局' : '等待进入我方出牌回合'}
                   </Text>
                   <Text type="secondary" style={{ fontSize: 12.5, marginTop: 4, maxWidth: 340 }}>
                     {advising
                       ? '开局后将在炉石窗口左上角显示透明推荐浮窗，并同步在此处展示完整步骤链。'
                       : sdkSelected
-                        ? '选好上方开放 SDK / 外部策略后，可按需选择全自动操作或只读提示浮窗：'
-                        : '选好上方训练卡组后，可按需选择全自动操作或只读提示浮窗：'}
+                        ? '选好上方开放 SDK / 外部策略后，可按需选择 AI 实测或只读推理参考：'
+                        : '选好上方训练卡组后，可按需选择 AI 实测或只读推理参考：'}
                   </Text>
                   {!advising && (
                     <div className="hs-strategy-empty-modes">
                       <div className="hs-strategy-empty-card">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5 }}>
                           <Play size={13} weight="fill" style={{ color: 'var(--hs-accent)' }} />
-                          <span>开始挂机（操作）</span>
+                          <span>开始 AI 实测（上游适配层）</span>
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--hs-text-muted)', marginTop: 4 }}>
-                          自动匹配、出牌、攻击与结算，浮窗同步展示操作日志。
+                          调用迁移自前人开源项目的操作层进行实景策略验证，浮窗同步展示步骤日志。
                         </div>
                       </div>
                       <div className="hs-strategy-empty-card">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5 }}>
                           <Sparkle size={13} weight="fill" style={{ color: 'var(--hs-emerald)' }} />
-                          <span>开启 AI 提示（只读）</span>
+                          <span>只读推理参考（不交互）</span>
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--hs-text-muted)', marginTop: 4 }}>
-                          完全不接管鼠标，仅在炉石左上角浮窗实时给出打法建议。
+                          完全不触碰鼠标，仅在炉石左上角浮窗实时展示模型推理建议。
                         </div>
                       </div>
                     </div>
@@ -2068,7 +2090,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                   onChange={(e) => setLogSearch(e.target.value)}
                   style={{ width: 120, borderRadius: 7 }}
                 />
-                <Tooltip title="自动滚动到底部">
+                <Tooltip title="跟随滚动到底部">
                   <Switch
                     size="small"
                     checked={autoScroll}
@@ -2170,13 +2192,13 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
           <CheckCircle size={13.5} weight="fill" style={{ color: 'var(--hs-emerald)' }} />
           <span>
             {detectHostPlatform() === 'win32'
-              ? '操作层 (Win32) 与策略层 (HearthPilot .NET + PyTorch) 解耦运行'
-              : '操作层 (macOS Quartz) 与策略层 (HearthPilot .NET + PyTorch MPS) 解耦运行'}
+              ? '操作层搬运自前人开源项目 (hslegend-arriver / AutoHS，本人未自行生产) · 策略层 (HearthPilot .NET + PyTorch) 仅用于学习交流'
+              : '操作层搬运自前人开源项目 (hslegend-arriver / AutoHS，本人未自行生产) · 策略层 (HearthPilot .NET + PyTorch MPS) 仅用于学习交流'}
           </span>
         </Space>
         <Space size={6}>
           <ShieldWarning size={13.5} />
-          <span>随时按 {stopHotkeySpaced} 全局急停接管鼠标</span>
+          <span>随时按 {stopHotkeySpaced} 立即中止当前实测</span>
         </Space>
       </div>
       <Modal
@@ -2277,7 +2299,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
       <Modal
         open={modelModalOpen}
         onCancel={() => setModelModalOpen(false)}
-        title="切换 HearthPilot 实战推理模型"
+        title="切换 HearthPilot 推理模型"
         width={520}
         footer={[
           onOpenModelManager ? (
@@ -2314,7 +2336,7 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
           <Text type="secondary" style={{ fontSize: 12.5 }}>
-            选择用于全自动挂机与只读 AI 提示浮窗的策略权重（切换后立即生效并热重载推理引擎）：
+            选择用于策略推理与只读推理参考浮窗的模型权重（切换后立即生效并热重载推理引擎）：
           </Text>
           <Select
             size="large"

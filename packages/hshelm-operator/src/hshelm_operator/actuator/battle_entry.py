@@ -700,6 +700,8 @@ def identify_from_capture(frame, mapping) -> Optional[dict]:
 
 def capture_client_frame(config=None) -> tuple:
     """抓一帧炉石客户区：`(frame, mapping)`；抓不到返回 `(None, None)`。"""
+    import sys
+
     try:
         from hshelm_operator.viewport import window_tracker
 
@@ -716,10 +718,27 @@ def capture_client_frame(config=None) -> tuple:
         mapping = None
     if mapping is None:
         return (None, None)
+    frame = None
     try:
         from hshelm_operator.viewport import get_screen
 
-        frame = get_screen.catch_screen(region=mapping.client_box)
+        if sys.platform == "win32":
+            # Windows 优先通过 PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT) 直抓炉石客户区，
+            # 避免置顶的「炉石星舵 · 对局」侧边栏或网易炉石盒子浮窗混入画面被 OCR/模板误读。
+            pw = getattr(get_screen, "_printwindow_client_region", None)
+            if callable(pw):
+                try:
+                    pw_frame = pw(mapping.client_box)
+                    if (
+                        pw_frame is not None
+                        and getattr(pw_frame, "size", 0) > 0
+                        and int(pw_frame[:, :, :3].max()) > 8
+                    ):
+                        frame = pw_frame
+                except Exception:
+                    frame = None
+        if frame is None:
+            frame = get_screen.catch_screen(region=mapping.client_box)
     except Exception:
         frame = None
     if frame is None:

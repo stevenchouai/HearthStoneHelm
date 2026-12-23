@@ -9,10 +9,17 @@ import time
 import traceback
 from typing import Any, Optional
 
-from hshelm_operator.actuator.arena_runner import ArenaAutomationRunner, ArenaRunConfig
+from hshelm_operator.actuator.arena_runner import (
+    ArenaAutomationRunner,
+    ArenaRunConfig,
+    compute_mana_curve,
+    summarize_drafted_deck,
+)
 from hshelm_operator.perception import config as cfg_mod
 from hshelm_operator.perception import hs_logging
+from hshelm_operator.perception.arena_log import ArenaLogTracker, read_arena_deck_from_decks_log
 from hshelm_operator.perception.arena_vision import ArenaVisionPerceiver
+from hshelm_operator.perception.card_catalog import class_label, default_catalog
 from hshelm_operator.runtime import sdk_host
 from hshelm_strategies.arena import default_arena_stats_feed
 
@@ -22,18 +29,15 @@ UNDERGROUND_ENABLED: bool = False
 
 DEFAULT_ARENA_CONFIG: dict[str, Any] = {
     "arena_mode": "normal",  # "normal" | "underground" (underground disabled for now)
-    "draft_source": "hsreplay",  # "hsreplay" | "hsbox" (hsbox is Windows-only)
+    "draft_source": "hsreplay",  # Windows defaults to "hsbox", macOS defaults to "hsreplay"
     "auto_battle": False,
     "auto_new_ticket": False,
     "auto_buy_ticket_gold": False,
-    "combat_strategy": "rule:midrange",
+    "combat_strategy": "hsbox",
 }
 
 BUILTIN_ARENA_COMBAT_STRATEGIES: tuple[dict[str, str], ...] = (
-    {"key": "rule:midrange", "label": "内置通用 · 中速控场（推荐竞技场随机构筑）"},
-    {"key": "rule:tempo", "label": "内置通用 · 节奏抢先（高场攻与站场优先）"},
-    {"key": "rule:aggro", "label": "内置通用 · 激进快攻（直伤与抢血优先）"},
-    {"key": "rule:control", "label": "内置通用 · 稳健解场（优势交换与保血优先）"},
+    {"key": "hsbox", "label": "网易炉石盒子 DOM"},
 )
 
 _ARENA_LOCK = threading.RLock()
@@ -44,6 +48,131 @@ _ARENA_LAST_SNAPSHOT: Optional[dict[str, Any]] = None
 _ARENA_LAST_ERROR: Optional[str] = None
 _STATS_WARMING_LOCK = threading.Lock()
 _STATS_WARMING: bool = False
+_IDLE_LOG_LOCK = threading.Lock()
+_IDLE_LOG_TRACKER: Optional[ArenaLogTracker] = None
+_IDLE_DECKS_CACHE: dict[str, Any] = {"key": None, "ts": 0.0, "data": None}
+
+
+def _lookup_idle_package_ids(key_card_id: str) -> tuple[str, ...]:
+    try:
+        snap = default_arena_stats_feed().snapshot(allow_network=False)
+        if snap is None:
+            return ()
+        return tuple(snap.legendary_packages.get(key_card_id) or ())
+    except Exception:
+        return ()
+
+
+def _passive_arena_log_snapshot(
+    full_cfg: Optional[dict[str, Any]] = None,
+    arena_cfg: Optional[dict[str, Any]] = None,
+    last_snap: Optional[dict[str, Any]] = None,
+) -> Optional[dict[str, Any]]:
+    """Auto-read current Arena draft progress, hero, wins/losses, and mana curve from `Arena.log` / `Decks.log` when idle."""
+    global _IDLE_LOG_TRACKER
+    cfg = full_cfg if isinstance(full_cfg, dict) else state.load_config()
+    a_cfg = arena_cfg if isinstance(arena_cfg, dict) else load_arena_config(cfg)
+    log_root = str(cfg.get("log_root") or "").strip()
+    if not log_root or not os.path.isdir(log_root):
+        return last_snap
+
+    with _IDLE_LOG_LOCK:
+        if _IDLE_LOG_TRACKER is None or _IDLE_LOG_TRACKER.log_root != log_root:
+            _IDLE_LOG_TRACKER = ArenaLogTracker(log_root, package_lookup=_lookup_idle_package_ids)
+        tracker = _IDLE_LOG_TRACKER
+        arena_path = tracker.sync(log_root, include_recent_sessions=True)
+        log_snap = tracker.snapshot()
+
+    draft_mode = str(log_snap.get("draft_mode") or "").upper()
+    draft_deck_id = str(log_snap.get("draft_deck_id") or "")
+    hero_class = str(log_snap.get("hero_class") or "")
+    drafted_cards = list(log_snap.get("drafted_cards") or ())
+    wins = int(log_snap.get("wins") or 0)
+    losses = int(log_snap.get("losses") or 0)
+
+    # Fallback to Decks.log deckstring if Arena.log has no card dump yet (and run is not closed).
+    if not drafted_cards and draft_mode != "NO_ACTIVE_DRAFT":
+        now = time.monotonic()
+        cache_key = (log_root, draft_deck_id, draft_mode)
+        with _IDLE_LOG_LOCK:
+            if _IDLE_DECKS_CACHE["key"] == cache_key and (now - float(_IDLE_DECKS_CACHE["ts"])) < 3.0:
+                decks_hit = _IDLE_DECKS_CACHE["data"]
+            else:
+                decks_hit = read_arena_deck_from_decks_log(log_root, draft_deck_id=draft_deck_id)
+                _IDLE_DECKS_CACHE["key"] = cache_key
+                _IDLE_DECKS_CACHE["ts"] = now
+                _IDLE_DECKS_CACHE["data"] = decks_hit
+        if decks_hit and decks_hit.get("drafted_cards"):
+            drafted_cards = list(decks_hit["drafted_cards"])
+            if not hero_class and decks_hit.get("hero_class"):
+                hero_class = str(decks_hit["hero_class"])
+            if not draft_mode:
+                draft_mode = "ACTIVE_DRAFT_DECK" if len(drafted_cards) >= 30 else "DRAFTING"
+
+    has_live_log_data = bool(
+        drafted_cards
+        or hero_class
+        or wins
+        or losses
+        or draft_mode in ("DRAFTING", "ACTIVE_DRAFT_DECK", "REDRAFTING", "IN_REWARDS")
+    )
+
+    # If latest Arena.log explicitly closed the run, do not keep showing stale deck cards from last_snap.
+    if arena_path is not None and draft_mode == "NO_ACTIVE_DRAFT" and not drafted_cards:
+        if last_snap is None:
+            return None
+        empty_curve = compute_mana_curve([], default_catalog())
+        return {
+            **last_snap,
+            "hero_class": "",
+            "hero_class_zh": "",
+            "draft_mode_log": "NO_ACTIVE_DRAFT",
+            "drafted_count": 0,
+            "drafted_cards": [],
+            "deck_rows": [],
+            "mana_curve": empty_curve,
+            "arena_wins": 0,
+            "arena_losses": 0,
+        }
+
+    if not has_live_log_data:
+        return last_snap
+
+    cat = default_catalog()
+    curve = compute_mana_curve(drafted_cards, cat)
+    deck_rows = summarize_drafted_deck(drafted_cards, cat)
+    base = dict(last_snap) if isinstance(last_snap, dict) else {}
+    return {
+        "stage": base.get("stage") or "idle",
+        "stage_label": base.get("stage_label") or "待机",
+        "stage_note": base.get("stage_note") or "",
+        "arena_mode": a_cfg["arena_mode"],
+        "draft_source": a_cfg["draft_source"],
+        "advising_only": False,
+        "auto_battle": a_cfg["auto_battle"],
+        "auto_new_ticket": a_cfg["auto_new_ticket"],
+        "auto_buy_ticket_gold": a_cfg["auto_buy_ticket_gold"],
+        "combat_strategy": a_cfg["combat_strategy"],
+        "stop_after_game": False,
+        "stopped_reason": base.get("stopped_reason") or "",
+        "hero_class": hero_class,
+        "hero_class_zh": class_label(hero_class) if hero_class else "",
+        "draft_mode_log": draft_mode,
+        "drafted_count": len(drafted_cards),
+        "drafted_cards": drafted_cards,
+        "deck_rows": deck_rows,
+        "mana_curve": curve,
+        "arena_wins": wins,
+        "arena_losses": losses,
+        "matches_played": int(base.get("matches_played") or 0),
+        "matches_won": int(base.get("matches_won") or 0),
+        "picks_made": int(base.get("picks_made") or 0),
+        "started_at": base.get("started_at"),
+        "last_decision": base.get("last_decision"),
+        "last_decision_ts": base.get("last_decision_ts"),
+        "draft_visible": False,
+        "draft_sidebar_phase": None,
+    }
 
 
 class IdleDraftPreview:
@@ -58,6 +187,28 @@ class IdleDraftPreview:
         self._vision = ArenaVisionPerceiver()
 
     def poll(self, window: Optional[dict[str, Any]]) -> Optional[str]:
+        if sys.platform == "win32":
+            # Windows 待机保护：若共享 PaddleOCR 尚未热启加载（且非测试注入的 mock OCR / stub 方法），
+            # 绝不在待机状态每 2 秒触发 500MB+ / 40s 冷启 OCR 扫描整屏，避免拖垮天梯实测与内存。
+            vision_dict = vars(self._vision) if hasattr(self._vision, "__dict__") else {}
+            if "_recognize_roi" not in vision_dict and "draft_sidebar_phase" not in vision_dict:
+                backend = getattr(self._vision, "_ocr_backend", None)
+                if backend is None:
+                    try:
+                        from hshelm_strategies.hsbox.ocr.paddle_adapter import get_shared_ocr_adapter
+                        shared = get_shared_ocr_adapter()
+                        if not shared.is_ready():
+                            return None
+                    except Exception:
+                        return None
+                elif (
+                    not getattr(backend, "_use_apple_vision", False)
+                    and getattr(backend, "engine", None) is None
+                    and getattr(backend, "engine_factory", None) is None
+                    and type(backend).__name__ == "PaddleOcrAdapter"
+                ):
+                    return None
+
         key = tuple(window[k] for k in ("x", "y", "width", "height")) if window else None
         with self._lock:
             if self._window != key:
@@ -112,53 +263,33 @@ def arena_capabilities() -> dict[str, bool]:
 
 
 def draft_source_options() -> list[dict[str, Any]]:
-    """Return Arena draft data source options (`hsreplay` on all platforms, `hsbox` on Windows only)."""
+    """Return Arena draft data source options (`hsbox` default on Windows, `hsreplay` on all platforms)."""
     is_win = sys.platform == "win32"
     return [
         {
             "key": "hsreplay",
             "label": "HSReplay 公开数据",
             "disabled": False,
-            "hint": "基于 HSReplay 公开胜率接口与曲线协同评分（macOS / Windows 通用）",
+            "hint": "基于 HSReplay 公开胜率接口与曲线协同评分（支持选牌实测与只读选牌助手，对局实测仅支持网易炉石盒子）",
         },
         {
             "key": "hsbox",
-            "label": "网易炉石盒子 (DOM)" if is_win else "网易炉石盒子（仅 Windows）",
+            "label": "网易炉石盒子" if is_win else "网易炉石盒子（仅 Windows）",
             "disabled": not is_win,
             "hint": (
-                "通过网易炉石盒子 DOM / 推荐接口辅助选牌（Windows 调试支持）"
+                "支持选牌实测与网易炉石盒子 DOM 对局实测（局内复用天梯盒子 DOM 策略读取）"
                 if is_win
-                else "macOS 端仅支持 HSReplay 公开数据"
+                else "对局实测与网易炉石盒子仅支持 Windows"
             ),
         },
     ]
 
 
 def combat_strategy_options() -> list[dict[str, str]]:
-    """Return cross-platform combat strategies compatible with arbitrary drafted Arena decks."""
-    options: list[dict[str, str]] = []
-    seen: set[str] = set()
-
+    """Return Arena combat strategy options (NetEase HSBox DOM only)."""
     if sys.platform == "win32":
-        options.append({"key": "hsbox", "label": "网易炉石盒子（DOM / OCR 实时推荐）"})
-        seen.add("hsbox")
-
-    for item in BUILTIN_ARENA_COMBAT_STRATEGIES:
-        if item["key"] not in seen:
-            options.append(dict(item))
-            seen.add(item["key"])
-
-    try:
-        for opt in cfg_mod.strategy_options():
-            key = str(opt.get("key") or "").strip()
-            if not key or key in seen:
-                continue
-            if key.startswith(("ext:", "http:")):
-                options.append({"key": key, "label": f"外部 SDK · {opt.get('label') or key}"})
-                seen.add(key)
-    except Exception:
-        pass
-    return options
+        return [{"key": "hsbox", "label": "网易炉石盒子 DOM"}]
+    return [{"key": "hsbox", "label": "网易炉石盒子 DOM（仅 Windows）"}]
 
 
 def _sanitize_arena_config(raw: Any) -> dict[str, Any]:
@@ -171,26 +302,22 @@ def _sanitize_arena_config(raw: Any) -> dict[str, Any]:
     else:
         arena_mode = "normal"
 
-    source_raw = str(src.get("draft_source") or DEFAULT_ARENA_CONFIG["draft_source"]).strip().lower()
+    default_source = "hsbox" if caps["hsbox_draft_enabled"] else "hsreplay"
+    source_raw = str(src.get("draft_source") or default_source).strip().lower()
     if caps["hsbox_draft_enabled"] and source_raw == "hsbox":
         draft_source = "hsbox"
     else:
         draft_source = "hsreplay"
 
     raw_auto_battle = state.as_bool(src.get("auto_battle", DEFAULT_ARENA_CONFIG["auto_battle"]))
-    auto_battle = raw_auto_battle if caps["auto_battle_enabled"] else False
+    auto_battle = raw_auto_battle if (caps["auto_battle_enabled"] and draft_source == "hsbox") else False
     auto_new_ticket = state.as_bool(src.get("auto_new_ticket", DEFAULT_ARENA_CONFIG["auto_new_ticket"]))
     auto_buy_ticket_gold = (
         state.as_bool(src.get("auto_buy_ticket_gold", DEFAULT_ARENA_CONFIG["auto_buy_ticket_gold"]))
         if auto_new_ticket
         else False
     )
-    combat_strategy = str(src.get("combat_strategy") or DEFAULT_ARENA_CONFIG["combat_strategy"]).strip()
-
-    valid_keys = {item["key"] for item in combat_strategy_options()}
-    if combat_strategy not in valid_keys and not sdk_host.is_sdk_strategy_key(combat_strategy):
-        if not combat_strategy.startswith("hearthpilot:"):
-            combat_strategy = "hsbox" if sys.platform == "win32" else "rule:midrange"
+    combat_strategy = "hsbox"
 
     return {
         "arena_mode": arena_mode,
@@ -245,13 +372,21 @@ def arena_brief_snapshot() -> dict[str, Any]:
         last_snap = _ARENA_LAST_SNAPSHOT
         last_err = _ARENA_LAST_ERROR
 
-    arena_cfg = load_arena_config()
-    snap = runner.snapshot() if ((running or starting) and runner is not None) else last_snap
+    full_cfg = state.load_config()
+    arena_cfg = load_arena_config(full_cfg)
+    snap = (
+        runner.snapshot()
+        if ((running or starting) and runner is not None)
+        else _passive_arena_log_snapshot(full_cfg, arena_cfg, last_snap)
+    )
     if not snap:
         return {
             "running": running,
             "starting": starting,
             "advising_only": False,
+            "auto_battle": bool(arena_cfg["auto_battle"]),
+            "combat_strategy": str(arena_cfg["combat_strategy"]),
+            "stop_after_game": False,
             "stage": "initializing" if starting else "idle",
             "stage_label": "启动中…" if starting else "待机",
             "arena_mode": arena_cfg["arena_mode"],
@@ -259,6 +394,8 @@ def arena_brief_snapshot() -> dict[str, Any]:
             "hero_class": "",
             "hero_class_zh": "",
             "drafted_count": 0,
+            "arena_wins": 0,
+            "arena_losses": 0,
             "matches_played": 0,
             "matches_won": 0,
             "last_error": last_err,
@@ -297,12 +434,23 @@ def arena_brief_snapshot() -> dict[str, Any]:
             draft_overlay["mana_curve"] = snap["mana_curve"]
     elif stage in ("ticket_entry", "awaiting_manual_entry") and running:
         draft_overlay = {"phase": "TICKET_ENTRY", "cards": []}
+    elif running and stage == "ready_up":
+        draft_overlay = {"phase": "READY_UP", "cards": []}
+    elif running and stage == "matching":
+        draft_overlay = {"phase": "MATCHING", "cards": []}
+    elif running and stage == "post_game":
+        draft_overlay = {"phase": "POST_GAME", "cards": []}
+    elif running and stage == "rewards":
+        draft_overlay = {"phase": "REWARDS", "cards": []}
     elif starting or (running and stage in ("initializing", "launching_hs", "main_menu", "mode_select")):
         draft_overlay = {"phase": "ENTERING", "cards": []}
     return {
         "running": running,
         "starting": starting,
         "advising_only": bool(snap.get("advising_only")) if running else False,
+        "auto_battle": bool(snap.get("auto_battle", arena_cfg["auto_battle"])),
+        "combat_strategy": str(snap.get("combat_strategy") or arena_cfg["combat_strategy"]),
+        "stop_after_game": bool(snap.get("stop_after_game")) if running else False,
         "stage": stage,
         "stage_label": str(snap.get("stage_label") or "待机"),
         "stage_note": str(snap.get("stage_note") or ""),
@@ -311,6 +459,8 @@ def arena_brief_snapshot() -> dict[str, Any]:
         "hero_class": str(snap.get("hero_class") or ""),
         "hero_class_zh": str(snap.get("hero_class_zh") or ""),
         "drafted_count": int(snap.get("drafted_count") or 0),
+        "arena_wins": int(snap.get("arena_wins") or 0),
+        "arena_losses": int(snap.get("arena_losses") or 0),
         "matches_played": int(snap.get("matches_played") or 0),
         "matches_won": int(snap.get("matches_won") or 0),
         "last_error": last_err,
@@ -331,8 +481,13 @@ def api_arena_status() -> dict[str, Any]:
         last_err = _ARENA_LAST_ERROR
         warming = _STATS_WARMING
 
-    cfg = load_arena_config()
-    live_snap = runner.snapshot() if (running and runner is not None) else last_snap
+    full_cfg = state.load_config()
+    cfg = load_arena_config(full_cfg)
+    live_snap = (
+        runner.snapshot()
+        if (running and runner is not None)
+        else _passive_arena_log_snapshot(full_cfg, cfg, last_snap)
+    )
     pub_stats = feed.status_dict(allow_network=False)
     pub_stats["warming"] = bool(warming and not pub_stats.get("loaded"))
     return {
@@ -365,7 +520,7 @@ def api_arena_save_config(body: Optional[dict[str, Any]] = None) -> dict[str, An
     return {
         "ok": True,
         "config": clean,
-        "message": "竞技场挂机配置已保存",
+        "message": "竞技场实测配置已保存",
     }
 
 
@@ -417,9 +572,9 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
 
     with state.CTRL.lock, _ARENA_LOCK:
         if state.CTRL.automation_thread is not None or state.CTRL.starting:
-            return {"ok": False, "error": "天梯对战挂机正在运行中，请先停止天梯挂机。"}
+            return {"ok": False, "error": "天梯 AI 实测正在运行中，请先停止天梯实测。"}
         if state.CTRL.advisor is not None:
-            return {"ok": False, "error": "天梯只读 AI 提示正在运行中，请先关闭只读推荐。"}
+            return {"ok": False, "error": "天梯只读推理参考正在运行中，请先关闭只读参考。"}
         if _ARENA_STARTING or (_ARENA_THREAD is not None and _ARENA_THREAD.is_alive()):
             return {"ok": False, "error": "竞技场任务已经在运行中。"}
 
@@ -435,13 +590,17 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             return {"ok": False, "error": "地下竞技场暂不开放，当前仅支持普通竞技场。"}
         req_source = str(payload.get("draft_source") or "").strip().lower()
         if req_source == "hsbox" and not caps["hsbox_draft_enabled"]:
-            return {"ok": False, "error": "macOS 端仅支持 HSReplay 公开数据，网易炉石盒子选牌源仅支持 Windows。"}
-        if not advising_only and "auto_battle" in payload and state.as_bool(payload.get("auto_battle")) and not caps["auto_battle_enabled"]:
-            return {"ok": False, "error": "macOS 端暂不开放竞技场自动对战，当前仅支持自动选牌与只读选牌助手。"}
+            return {"ok": False, "error": "macOS 端仅支持 HSReplay 公开数据，网易炉石盒子仅支持 Windows。"}
+        if not advising_only and "auto_battle" in payload and state.as_bool(payload.get("auto_battle")):
+            if not caps["auto_battle_enabled"]:
+                return {"ok": False, "error": "竞技场对局实测仅支持 Windows 端网易炉石盒子，当前仅支持选牌实测与只读选牌助手。"}
 
         # Start options are session-local. Only /arena/config can grant ticket consent.
         cfg = state.load_config()
         saved = load_arena_config(cfg)
+        eff_source = req_source if req_source in ("hsbox", "hsreplay") else saved["draft_source"]
+        if not advising_only and "auto_battle" in payload and state.as_bool(payload.get("auto_battle")) and eff_source != "hsbox":
+            return {"ok": False, "error": "竞技场对局实测仅支持「网易炉石盒子」，HSReplay 模式下仅支持选牌实测与只读选牌助手。"}
         arena_cfg = _sanitize_arena_config({**saved, **payload})
         if arena_cfg["auto_new_ticket"] and (
             not saved["auto_new_ticket"] or arena_cfg["arena_mode"] != saved["arena_mode"]
@@ -458,18 +617,20 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         # When auto_battle is active in operation mode, Power.log & BattleTag are required for combat FSM
         if not advising_only and arena_cfg["auto_battle"]:
             if not name:
-                return {"ok": False, "error": "开启「选牌后自动对战」前，请先填写并保存战网昵称。"}
+                return {"ok": False, "error": "开启「选牌 + 对局实测」前，请先填写并保存战网昵称。"}
             if not log_root:
-                return {"ok": False, "error": "开启「选牌后自动对战」前，请先填写炉石日志目录。"}
+                return {"ok": False, "error": "开启「选牌 + 对局实测」前，请先填写炉石日志目录。"}
             if not os.path.isdir(log_root):
                 return {"ok": False, "error": f"炉石日志目录不存在：{log_root}"}
 
         if not advising_only and arena_cfg["auto_battle"]:
+            req_combat = str(payload.get("combat_strategy") or "").strip()
             valid_combat_keys = {item["key"] for item in combat_strategy_options()}
-            if arena_cfg["combat_strategy"] not in valid_combat_keys:
+            check_combat = req_combat or arena_cfg["combat_strategy"]
+            if check_combat not in valid_combat_keys:
                 return {
                     "ok": False,
-                    "error": f"所选竞技场出牌策略当前不可用或未挂载：{arena_cfg['combat_strategy']}，请重新选择出牌策略。",
+                    "error": f"所选竞技场策略当前不可用或未挂载：{check_combat}，竞技场对局实测仅支持网易炉石盒子 DOM。",
                 }
 
         if not advising_only and sys.platform == "win32" and not state.IS_ADMIN:
@@ -479,7 +640,7 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
                 return {
                     "ok": False,
                     "need_elevation": True,
-                    "error": "检测到《炉石传说》正以管理员身份运行，受 Windows UIPI 限制，请先以管理员身份重启客户端后再开始竞技场挂机。",
+                    "error": "检测到《炉石传说》正以管理员身份运行，受 Windows UIPI 限制，请先以管理员身份重启客户端后再开始竞技场实测。",
                 }
             if arena_cfg["auto_battle"] and arena_cfg["combat_strategy"] == "hsbox" and box_elev is True:
                 return {
@@ -494,11 +655,23 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             and arena_cfg["combat_strategy"] == "hsbox"
             and sys.platform == "win32"
         ):
-            from hshelm_strategies.hsbox.box_api.health import box_health, box_health_error
+            from hshelm_strategies.hsbox.box_api.health import box_queue_gate_error
 
-            err = box_health_error(box_health(force=True))
+            err = box_queue_gate_error(
+                force=True,
+                missing_grace_sec=0.0,
+                hung_grace_sec=0.0,
+                cdp_grace_sec=3.0,
+            )
             if err:
                 return {"ok": False, "error": err}
+            if cfg_mod.box_dom_settings().get("enabled"):
+                box_st = settings.cached_box_status(force=True)
+                if not box_st.get("cdp_ready"):
+                    state.log(
+                        "WARN",
+                        "[竞技场] 炉石盒子正在运行但 DOM 通道未监听，建议点「启动盒子」以 DOM 模式重启，否则将回退 OCR 识别。",
+                    )
 
         if name or log_root:
             try:
@@ -597,9 +770,9 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         f"已开启竞技场只读选牌助手（{mode_label}）"
         if advising_only
         else (
-            f"已启动竞技场自动选牌与挂机（{mode_label}）"
+            f"已启动竞技场选牌与对局实测（{mode_label}）"
             if arena_cfg["auto_battle"]
-            else f"已启动竞技场自动选牌（{mode_label}）"
+            else f"已启动竞技场选牌实测（{mode_label}）"
         )
     )
     return {"ok": True, "message": msg, "status": api_arena_status()}
@@ -612,24 +785,29 @@ def api_arena_stop(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
 
     with _ARENA_LOCK:
         runner = _ARENA_RUNNER
+        worker_thread = _ARENA_THREAD
         running = is_arena_busy()
 
     if not running or runner is None:
+        if mode == "now":
+            return {"ok": True, "message": "竞技场任务已停止"}
         return {"ok": False, "error": "当前没有正在运行的竞技场任务。"}
 
     if mode == "after_game":
         runner.request_stop_after_game(True)
-        state.log("WARN", "[竞技场] 已设置：当前竞技场对局结束后自动停止。")
-        return {"ok": True, "message": "已设置本局竞技场对战结束后停止"}
+        state.log("WARN", "[竞技场] 已设置：当前竞技场对局结束后停止。")
+        return {"ok": True, "message": "已设置本局竞技场对局结束后停止"}
 
     if mode == "cancel_after_game":
         runner.request_stop_after_game(False)
-        state.log("SYS", "[竞技场] 已取消本局后停止，竞技场挂机将继续运行。")
+        state.log("SYS", "[竞技场] 已取消本局后停止，竞技场实测将继续运行。")
         return {"ok": True, "message": "已取消本局后停止"}
 
     _interrupt_arena_runner(runner, reason="user_immediate")
     state.log("WARN", "[竞技场] 已发送立即停止指令。")
-    return {"ok": True, "message": "正在停止竞技场任务…"}
+    if worker_thread is not None and worker_thread is not threading.current_thread():
+        worker_thread.join(timeout=1.8)
+    return {"ok": True, "message": "已停止竞技场任务" if not is_arena_busy() else "正在停止竞技场任务…"}
 
 
 def _interrupt_arena_runner(runner: ArenaAutomationRunner, *, reason: str) -> None:
@@ -639,8 +817,9 @@ def _interrupt_arena_runner(runner: ArenaAutomationRunner, *, reason: str) -> No
         state.log("WARN", f"竞技场战斗停止信号发送失败：{exc}")
     if not runner.config.advising_only:
         try:
-            from hshelm_operator.actuator import battle_entry
-            battle_entry.request_cancel()
+            battle_entry = sys.modules.get("hshelm_operator.actuator.battle_entry")
+            if battle_entry is not None:
+                battle_entry.request_cancel()
         except Exception as exc:
             state.log("WARN", f"竞技场启动流程取消失败：{exc}")
 
@@ -653,4 +832,4 @@ def cancel_arena_if_running(reason: str = "user_cancel") -> Optional[str]:
             return None
         advising_only = bool(runner.config.advising_only)
         _interrupt_arena_runner(runner, reason=reason)
-    return "竞技场只读选牌助手" if advising_only else "竞技场自动选牌/挂机"
+    return "竞技场只读选牌助手" if advising_only else "竞技场 AI 实测"

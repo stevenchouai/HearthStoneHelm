@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hshelm-strategies"
 version = "0.2.0"
-description = "Official GPL-3.0 non-neural strategy plugins for HearthStoneHelm: real HsBox 9222 CDP DOM/OCR, Arena public-stats scorer, and pure-Python rule search"
+description = "GPL-3.0 non-neural strategy baselines, Arena statistical draft scorer, and migrated upstream adapter references for offline card-game AI research"
 readme = "README.md"
 license = { text = "GPL-3.0-only" }
 requires-python = ">=3.12,<3.13"
