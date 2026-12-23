@@ -30,7 +30,7 @@ env:
 jobs:
   build-macos:
     name: Build & Verify macOS Apple Silicon (arm64)
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     outputs:
       release_tag: ${{ steps.meta.outputs.release_tag }}
