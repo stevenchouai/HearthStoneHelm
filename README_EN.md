@@ -2,7 +2,6 @@
   <img src="frontend/public/logo.png" alt="HearthPilot-Client Logo" width="112" height="112" />
   <h1>HearthPilot-Client</h1>
   <p><strong>An Unofficial Open-Source Desktop Client for <a href="https://github.com/AmazingAmbudance/HearthPilot">HearthPilot</a> — Built for Python, PyTorch Offline Card-Game AI, and Electron Architecture Study</strong></p>
-  <p><sub>Formerly <code>HearthStoneHelm</code> (legacy links to <a href="https://github.com/xingbofeng/HearthStoneHelm">xingbofeng/HearthStoneHelm</a> redirect to <a href="https://github.com/xingbofeng/HearthPilot-Client">xingbofeng/HearthPilot-Client</a>)</sub></p>
   <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
   <p>
     <a href="https://github.com/xingbofeng/HearthPilot-Client/releases/latest"><img src="https://img.shields.io/github/v/release/xingbofeng/HearthPilot-Client?display_name=tag&label=Latest%20Release&color=16a34a" alt="Latest Release" /></a>
@@ -34,7 +33,7 @@
 
 ## Overview
 
-**HearthPilot-Client** (formerly `HearthStoneHelm`) is an **unofficial, independent third-party desktop client and research workbench** built around the upstream open-source project **[`HearthPilot`](https://github.com/AmazingAmbudance/HearthPilot)** (not officially affiliated with or maintained by the upstream `HearthPilot` repository). Supporting **macOS Apple Silicon (`arm64`)** and **Windows 10 / 11 (`x64`)**, it wraps `HearthPilot` and `FasterStone` with a cross-platform Electron UI for **offline self-play training, statistically rigorous paired evaluation, portable model export, read-only log state reconstruction, and modern desktop engineering study**.
+**HearthPilot-Client** is an **unofficial, independent third-party desktop client and research workbench** built around the upstream open-source project **[`HearthPilot`](https://github.com/AmazingAmbudance/HearthPilot)** (not officially affiliated with or maintained by the upstream `HearthPilot` repository). Supporting **macOS Apple Silicon (`arm64`)** and **Windows 10 / 11 (`x64`)**, it wraps `HearthPilot` and `FasterStone` with a cross-platform Electron UI for **offline self-play training, statistically rigorous paired evaluation, portable model export, read-only log state reconstruction, and modern desktop engineering study**.
 
 Key study and engineering topics covered in this workspace:
 

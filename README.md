@@ -2,7 +2,6 @@
   <img src="frontend/public/logo.png" alt="HearthPilot-Client Logo" width="112" height="112" />
   <h1>HearthPilot-Client</h1>
   <p><strong>基于上游 <a href="https://github.com/AmazingAmbudance/HearthPilot">HearthPilot</a> 构建的第三方非官方桌面学习客户端 —— 面向 Python、PyTorch 离线博弈 AI 与 Electron 架构交流</strong></p>
-  <p><sub>原项目名 <code>HearthStoneHelm</code>（旧链接 <a href="https://github.com/xingbofeng/HearthStoneHelm">xingbofeng/HearthStoneHelm</a> 自动重定向索引至本仓库 <a href="https://github.com/xingbofeng/HearthPilot-Client">xingbofeng/HearthPilot-Client</a>）</sub></p>
   <p><strong>简体中文</strong> · <a href="README_EN.md">English</a></p>
   <p>
     <a href="https://github.com/xingbofeng/HearthPilot-Client/releases/latest"><img src="https://img.shields.io/github/v/release/xingbofeng/HearthPilot-Client?display_name=tag&label=Latest%20Release&color=16a34a" alt="Latest Release" /></a>
@@ -34,7 +33,7 @@
 
 ## 项目简介
 
-**HearthPilot-Client**（原名 `HearthStoneHelm`）是围绕上游开源项目 **[`HearthPilot`](https://github.com/AmazingAmbudance/HearthPilot)** 构建的**第三方非官方桌面学习客户端与实验工作台**（独立个人学习项目，与 `HearthPilot` 官方仓库无隶属关系），支持 **macOS Apple Silicon（`arm64`）** 与 **Windows 10 / 11（`x64`）**，为 `HearthPilot` 提供图形化的**离线自博弈模型训练、同种子配对评测、便携模型导出、开放策略协议及跨语言桌面客户端工程实践**。
+**HearthPilot-Client** 是围绕上游开源项目 **[`HearthPilot`](https://github.com/AmazingAmbudance/HearthPilot)** 构建的**第三方非官方桌面学习客户端与实验工作台**（独立个人学习项目，与 `HearthPilot` 官方仓库无隶属关系），支持 **macOS Apple Silicon（`arm64`）** 与 **Windows 10 / 11（`x64`）**，为 `HearthPilot` 提供图形化的**离线自博弈模型训练、同种子配对评测、便携模型导出、开放策略协议及跨语言桌面客户端工程实践**。
 
 核心学习与研究方向：
 
