@@ -54,6 +54,7 @@ from hpc_operator.viewport.display_mapping import display_mapping as _display_ma
 from hpc_operator.core.adapters.input.humanization.runtime import HumanizationRuntime
 from hpc_operator.core.adapters.input.humanization.targeting import (
     END_TURN_BOX,
+    END_TURN_RETRY_BOXES,
     HAND_CARD_X as _TARGETING_HAND_CARD_X,
     HERO_POWER_BOX,
     MIDDLE_PLAY_BOX,
@@ -658,6 +659,38 @@ def _send_physical_click(mouse, x, y, button, *, humanized=False, mapping=None, 
         mouse.release(button)
 
 
+_BLOCKED_CLICK_WARN_AT: dict[str, float] = {}
+
+
+def _describe_blocking_window(x: int, y: int) -> str:
+    """Best-effort description of the top window intercepting screen coordinate (x, y)."""
+    if _IS_MACOS or win32gui is None:
+        return ""
+    try:
+        hit = win32gui.WindowFromPoint((int(x), int(y)))
+        if not hit:
+            return "无命中窗口"
+        root = win32gui.GetAncestor(hit, win32con.GA_ROOT) or hit
+        title = (win32gui.GetWindowText(root) or "").strip()
+        proc = (get_window_process_name(root) or "").strip()
+        if title and proc:
+            return f"「{title}」({proc})"
+        return f"「{title or proc or f'hwnd={root}'}」"
+    except Exception:
+        return ""
+
+
+def _warn_click_blocked(x: int, y: int, reason: str) -> None:
+    now = time.monotonic()
+    last = _BLOCKED_CLICK_WARN_AT.get(reason, 0.0)
+    if now - last < 3.0:
+        return
+    _BLOCKED_CLICK_WARN_AT[reason] = now
+    blocker = _describe_blocking_window(x, y)
+    detail = f"，当前命中最上层窗口：{blocker}" if blocker else ""
+    warn_print(f"[点击拦截] {reason}，屏幕坐标 ({int(x)}, {int(y)}){detail}")
+
+
 def click_button(
     x,
     y,
@@ -682,6 +715,7 @@ def click_button(
 
     if require_hearthstone:
         if not hearthstone_hwnd:
+            _warn_click_blocked(x, y, "未找到炉石传说窗口")
             return False
         if _IS_MACOS and not is_allowed_hearthstone_foreground(hearthstone_hwnd):
             if _ACTION_SESSION_DEPTH.get() == 0:
@@ -690,6 +724,7 @@ def click_button(
                 move_window_foreground(hearthstone_hwnd, "炉石传说")
                 _raise_if_cancelled()
         if not point_targets_hearthstone(x, y, hearthstone_hwnd):
+            _warn_click_blocked(x, y, "目标位置被其他窗口遮挡或不在炉石窗口内")
             return False
 
     mouse = _default_mouse_controller()
@@ -710,6 +745,7 @@ def click_button(
         activate_x, activate_y = _to_screen(activate_cx, activate_cy, active_map)
         if not point_targets_hearthstone(
                 activate_x, activate_y, hearthstone_hwnd):
+            _warn_click_blocked(activate_x, activate_y, "激活炉石辅助点被其他窗口遮挡")
             return False
         _send_physical_click(
             mouse,
@@ -768,13 +804,12 @@ def _left_click_box(box: Rect, require_hearthstone=True, mapping=None):
 def _click_battle_box(box: Rect, fallback_xy: tuple[int, int] | None = None):
     cfg = _humanization_cfg()
     if cfg is not None and cfg.enabled:
-        _left_click_box(box)
-        return
+        return bool(_left_click_box(box))
     rand_sleep(OPERATE_INTERVAL)
     if fallback_xy is None:
         cx, cy = box.center
         fallback_xy = (int(cx), int(cy))
-    left_click(*fallback_xy)
+    return bool(left_click(*fallback_xy))
 
 
 def choose_my_board_entity(entity_index, entity_num):
@@ -1138,10 +1173,26 @@ def commit_choose_card():
     left_click(960, 850)
 
 
-def end_turn():
-    # 给上一张出牌/抽牌尾帧动画留 0.25s 落位缓冲，压低右侧「结束回合」按钮点击被吞重试率。
-    time.sleep(0.25)
-    _click_battle_box(END_TURN_BOX, (1560, 500))
+def end_turn(retry_attempt: int = 0):
+    attempt = max(0, int(retry_attempt or 0))
+    if attempt == 0:
+        # 给上一张出牌/抽牌尾帧动画留 0.25s 落位缓冲，压低右侧「结束回合」按钮点击被吞重试率。
+        time.sleep(0.25)
+        ok = _click_battle_box(END_TURN_BOX, (1560, 500))
+    else:
+        # 重试时先右键取消可能残留的瞄准/手牌预览，再向按钮左半安全区偏移点击，
+        # 避开右侧盒子内嵌记牌器/回合计时覆盖层边缘。第 2 次及以上改走直点路径。
+        cancel_click()
+        time.sleep(0.08)
+        box = END_TURN_RETRY_BOXES[(attempt - 1) % len(END_TURN_RETRY_BOXES)]
+        cx, cy = box.center
+        if attempt >= 2:
+            ok = bool(left_click(int(cx), int(cy)))
+        else:
+            ok = _click_battle_box(box, (int(cx), int(cy)))
+    if ok is False:
+        warn_print(f"[点击] 结束回合点击未送达炉石窗口（第 {attempt + 1} 次尝试）")
+    return ok
 
 
 # HSAng 左下「时间线」提示按钮中心（1920x1080 实测，见用户截图）：

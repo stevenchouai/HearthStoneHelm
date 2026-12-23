@@ -672,21 +672,25 @@ class ClickExecutor:
             return MY_HERO_BOX if target.kind == "hero" else my_minion_box(target.index, my_count)
         return OPPO_HERO_BOX if target.kind == "hero" else oppo_minion_box(target.index, oppo_count)
 
-    def end_turn(self):
-        return self._safe_action(self._end_turn)
+    def end_turn(self, retry_attempt: int = 0):
+        return self._safe_action(lambda: self._end_turn(retry_attempt=retry_attempt))
 
-    def _end_turn(self):
-        sampler = getattr(self.click, "sample_end_turn_delay", None)
-        if callable(sampler):
-            try:
-                delay = float(sampler() or 0.0)
-                if delay > 0:
-                    self.sleep(delay)
-            except ActionCancelled:
-                raise
-            except Exception:
-                pass
-        self.click.end_turn()
+    def _end_turn(self, retry_attempt: int = 0):
+        if int(retry_attempt or 0) <= 0:
+            sampler = getattr(self.click, "sample_end_turn_delay", None)
+            if callable(sampler):
+                try:
+                    delay = float(sampler() or 0.0)
+                    if delay > 0:
+                        self.sleep(delay)
+                except ActionCancelled:
+                    raise
+                except Exception:
+                    pass
+        return self._click_compat(
+            self.click.end_turn,
+            opts={"retry_attempt": int(retry_attempt or 0)},
+        )
 
     def timeline_click(self, choice):
         return self._safe_action(lambda: self._timeline_click(choice))
@@ -1547,7 +1551,13 @@ class ManualController:
             return ActionExecutionResult(True, "已执行攻击。")
 
         if isinstance(action, EndTurnAction):
-            self.executor.end_turn()
+            try:
+                ok = self.executor.end_turn(retry_attempt=retry_attempt)
+            except TypeError:
+                ok = self.executor.end_turn()
+            if ok is False:
+                return ActionExecutionResult(
+                    False, "结束回合点击被拦截（目标位置未命中炉石窗口）。")
             return ActionExecutionResult(True, "已请求结束回合。")
 
         if isinstance(action, TimelineAction):

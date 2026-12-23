@@ -27,6 +27,7 @@ from hpc_protocol import (
 )
 
 from ..paths import resolve_project_root, resolve_runtime_root
+from .firestone_feed import FirestoneArenaStatsFeed, default_firestone_arena_feed
 from .hsreplay_feed import (
     ARENA_CLASSES,
     CLASS_ZH_LABELS,
@@ -36,6 +37,7 @@ from .hsreplay_feed import (
     ArenaStatsSnapshot,
     CardArenaStat,
     HsReplayArenaStatsFeed,
+    _median_and_mad_sigma,
     default_arena_stats_feed,
     is_paladin_aura_card,
     leave_one_out_target,
@@ -96,6 +98,18 @@ _MAX_CURVE_BONUS = 2.8
 _MAX_CURVE_PENALTY = 3.0
 _MAX_FUZZY_SYNERGY = 3.0
 _MAX_FUZZY_COMBINED = 4.0
+
+# Multi-source reliability fusion constants (Firestone + HSReplay ONLY; HSBox is strictly excluded).
+_FUSION_K_EFF = 250.0
+_FUSION_PRIOR_UNDERGROUND = (0.60, 0.40)  # (Firestone full-patch, HSReplay 4-day)
+_FUSION_PRIOR_NORMAL = (0.85, 0.15)  # Firestone matches exact Normal pool; HSReplay free is Underground-only
+_OUTSIDE_BUCKET_MIN_GAMES = 100
+_OUTSIDE_BUCKET_MIN_DIFF = 0.8
+_OUTSIDE_BUCKET_FACTOR = 0.6
+_OUTSIDE_BUCKET_CAP = 2.0
+_HIGH_WIN_PICK_MIN_OFFERED = 50
+_HIGH_WIN_PICK_CAP = 1.5
+_PKG_MEASURED_BLEND_WEIGHT = 0.55
 
 # Separate structural dead-card & quest levers (allowed past the fuzzy clamp).
 _QUEST_PENALTY = 6.0
@@ -549,7 +563,9 @@ def _discover_default_cards_by_id() -> dict[str, dict[str, Any]]:
 
 
 class PublicArenaDraftStrategy(ArenaDraftProvider):
-    """Cross-platform Arena draft provider backed by public HSReplay stats + `cards.json` metadata."""
+    """Cross-platform Arena draft provider supporting multi-source fusion (Firestone + HSReplay),
+    Firestone-only, or HSReplay-only statistical scoring + `cards.json` curve & synergy fit.
+    """
 
     provider_id = "hsreplay_public"
 
@@ -557,13 +573,42 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
         self,
         *,
         feed: Optional[HsReplayArenaStatsFeed] = None,
+        firestone_feed: Optional[FirestoneArenaStatsFeed] = None,
+        draft_source: Optional[str] = None,
         cards_by_id: Optional[dict[str, dict[str, Any]]] = None,
         allow_network: bool = True,
+        enable_outside_bucket_debias: bool = True,
+        enable_high_win_pick_tiebreak: bool = True,
+        enable_package_winrate_blend: bool = True,
     ) -> None:
+        if draft_source is None:
+            # Preserve legacy behavior when caller explicitly injects a single HSReplay `feed`
+            # without passing `firestone_feed` or `draft_source`.
+            resolved_source = "hsreplay" if (feed is not None and firestone_feed is None) else "fusion"
+        else:
+            norm = str(draft_source).strip().lower()
+            resolved_source = norm if norm in ("fusion", "firestone", "hsreplay") else "fusion"
+
+        self.draft_source: str = resolved_source
+        self.provider_id = (
+            "arena_fusion"
+            if resolved_source == "fusion"
+            else ("firestone_public" if resolved_source == "firestone" else "hsreplay_public")
+        )
         self.feed = feed if feed is not None else default_arena_stats_feed()
+        if firestone_feed is not None:
+            self.firestone_feed: Optional[FirestoneArenaStatsFeed] = firestone_feed
+        elif resolved_source in ("fusion", "firestone"):
+            self.firestone_feed = default_firestone_arena_feed()
+        else:
+            self.firestone_feed = None
         self._cards_by_id = cards_by_id
         self._allow_network = bool(allow_network)
+        self._enable_outside_bucket_debias = bool(enable_outside_bucket_debias)
+        self._enable_high_win_pick_tiebreak = bool(enable_high_win_pick_tiebreak)
+        self._enable_package_winrate_blend = bool(enable_package_winrate_blend)
         self._reprint_groups: Optional[dict[str, tuple[str, ...]]] = None
+        self._hw_pick_median_cache: dict[tuple[int, str], float] = {}
 
     @property
     def cards_by_id(self) -> dict[str, dict[str, Any]]:
@@ -1182,16 +1227,246 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
         )
         return round(curve_delta + synergy_delta, 2), notes
 
+    # --------------------------------------------------------- Multi-Source Fusion Helpers
+    def _resolve_snapshots(
+        self,
+        arena_mode: str,
+        *,
+        need_packages: bool = False,
+    ) -> tuple[Optional[ArenaStatsSnapshot], Optional[ArenaStatsSnapshot], Optional[ArenaStatsSnapshot]]:
+        """Return `(snap_hsr, snap_fs, primary_snap)` for `arena_mode`."""
+        mode = "underground" if str(arena_mode or "").strip().lower() == "underground" else "normal"
+        hsr_net = self._allow_network and (self.draft_source in ("fusion", "hsreplay") or need_packages)
+        fs_net = self._allow_network and self.draft_source in ("fusion", "firestone")
+
+        snap_hsr = self.feed.snapshot(allow_network=hsr_net) if self.feed is not None else None
+        if snap_hsr is not None and not snap_hsr.has_usable_stats:
+            snap_hsr = None
+
+        snap_fs: Optional[ArenaStatsSnapshot] = None
+        if self.firestone_feed is not None:
+            snap_fs = self.firestone_feed.snapshot(arena_mode=mode, allow_network=fs_net)
+            if snap_fs is not None and not snap_fs.has_usable_stats:
+                snap_fs = None
+
+        if self.draft_source == "hsreplay":
+            primary = snap_hsr or snap_fs
+        elif self.draft_source == "firestone":
+            primary = snap_fs or snap_hsr
+        else:
+            primary = snap_fs if (snap_fs is not None and snap_fs.pool_card_ids) else snap_hsr
+        return snap_hsr, snap_fs, primary
+
+    def _class_high_win_pick_median(self, snap_fs: ArenaStatsSnapshot, hero_class: str) -> float:
+        cls_key = str(hero_class or "").strip().upper()
+        cache_key = (id(snap_fs), cls_key)
+        cached = self._hw_pick_median_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        bucket = snap_fs.per_class.get(cls_key) or snap_fs.all_cards
+        vals = [
+            float(st.high_win_pick_rate)
+            for st in bucket.values()
+            if st.high_win_pick_rate is not None and st.high_win_offered >= _HIGH_WIN_PICK_MIN_OFFERED
+        ]
+        med = _median_and_mad_sigma(vals, min_sigma=5.0)[0] if len(vals) >= 5 else 35.0
+        self._hw_pick_median_cache[cache_key] = med
+        return med
+
+    def _source_class_baseline(self, snap: Optional[ArenaStatsSnapshot], hero_class: str) -> float:
+        if snap is None:
+            return 50.0
+        cls_key = str(hero_class or "").strip().upper()
+        tier = snap.class_tiers.get(cls_key)
+        if tier is not None and tier.sample_games > 0:
+            return float(tier.win_rate)
+        return float(getattr(snap, "pool_mean_drawn_wr", snap.pool_median_drawn_wr))
+
+    def _score_single_card_multi(
+        self,
+        card_id: str,
+        hero_class: str,
+        arena_mode: str,
+        snap_hsr: Optional[ArenaStatsSnapshot],
+        snap_fs: Optional[ArenaStatsSnapshot],
+        *,
+        apply_outside_bucket: bool = True,
+    ) -> tuple[
+        float,
+        Optional[float],
+        Optional[float],
+        int,
+        bool,
+        str,
+        tuple[dict[str, Any], ...],
+        list[str],
+    ]:
+        """Score a card across Firestone & HSReplay on standardized per-source 0-100 scales.
+
+        Returns `(base_score, drawn_wr, deck_wr, num_games, from_pub, resolved_id, source_scores, extra_notes)`.
+        Never includes NetEase HSBox in fusion weighting.
+        """
+        extra_notes: list[str] = []
+
+        # 1) Independent standardized evaluation per source (eliminates cross-source baseline shift!)
+        if snap_fs is not None and snap_fs.pool_card_ids:
+            sc_fs, dwr_fs, deck_fs, n_fs, pub_fs, rid_fs = self.score_single_card_base(card_id, hero_class, snap_fs)
+            cls_fs_st, all_fs_st, _, _ = self._lookup_card_stats(snap_fs, card_id, hero_class)
+            fs_st = cls_fs_st if (cls_fs_st is not None and cls_fs_st.num_games > 0) else all_fs_st
+        else:
+            sc_fs, dwr_fs, deck_fs, n_fs, pub_fs, rid_fs = 50.0, None, None, 0, False, card_id
+            fs_st = None
+
+        if snap_hsr is not None and snap_hsr.pool_card_ids:
+            sc_hsr, dwr_hsr, deck_hsr, n_hsr, pub_hsr, rid_hsr = self.score_single_card_base(card_id, hero_class, snap_hsr)
+        else:
+            sc_hsr, dwr_hsr, deck_hsr, n_hsr, pub_hsr, rid_hsr = 50.0, None, None, 0, False, card_id
+
+        # 2) Firestone standalone outside-bucket debias (removes legendary package contamination)
+        fs_score_adj = sc_fs
+        if (
+            pub_fs
+            and apply_outside_bucket
+            and self._enable_outside_bucket_debias
+            and fs_st is not None
+            and fs_st.outside_bucket_win_rate is not None
+            and fs_st.outside_bucket_games >= _OUTSIDE_BUCKET_MIN_GAMES
+            and fs_st.win_rate > 0.0
+        ):
+            ob_diff = float(fs_st.outside_bucket_win_rate) - float(fs_st.win_rate)
+            if abs(ob_diff) >= _OUTSIDE_BUCKET_MIN_DIFF:
+                ob_pts = max(-_OUTSIDE_BUCKET_CAP, min(_OUTSIDE_BUCKET_CAP, ob_diff * _OUTSIDE_BUCKET_FACTOR))
+                fs_score_adj = max(2.0, min(98.5, fs_score_adj + ob_pts))
+                if abs(ob_pts) >= 0.4:
+                    extra_notes.append(f"孤立去偏 {ob_pts:+.1f}")
+
+        # 3) Firestone 6+ win high-win pick rate bounded tie-breaker
+        hw_pr: Optional[float] = None
+        hw_delta = 0.0
+        if (
+            pub_fs
+            and snap_fs is not None
+            and fs_st is not None
+            and fs_st.high_win_pick_rate is not None
+            and fs_st.high_win_offered >= _HIGH_WIN_PICK_MIN_OFFERED
+        ):
+            hw_pr = float(fs_st.high_win_pick_rate)
+            if self._enable_high_win_pick_tiebreak:
+                cls_hw_med = self._class_high_win_pick_median(snap_fs, hero_class)
+                hw_delta = max(-_HIGH_WIN_PICK_CAP, min(_HIGH_WIN_PICK_CAP, (hw_pr - cls_hw_med) / 20.0))
+
+        # 4) Mode-aware weighting (`fusion` vs `firestone` vs `hsreplay`)
+        norm_mode = "underground" if str(arena_mode or "").strip().lower() == "underground" else "normal"
+        w_fs_norm = 0.0
+        w_hsr_norm = 0.0
+
+        if self.draft_source == "hsreplay":
+            if pub_hsr:
+                w_hsr_norm = 1.0
+                base_score = sc_hsr
+                drawn_wr, deck_wr, games, from_pub, resolved_id = dwr_hsr, deck_hsr, n_hsr, True, rid_hsr
+            else:
+                heur = self.heuristic_base_score(card_id)
+                base_score, drawn_wr, deck_wr, games, from_pub, resolved_id = (
+                    heur,
+                    None,
+                    None,
+                    0,
+                    False,
+                    rid_hsr,
+                )
+        elif self.draft_source == "firestone":
+            if pub_fs:
+                w_fs_norm = 1.0
+                base_score = max(2.0, min(98.5, fs_score_adj + hw_delta))
+                drawn_wr, deck_wr, games, from_pub, resolved_id = dwr_fs, deck_fs, n_fs, True, rid_fs
+            elif snap_fs is None and pub_hsr:
+                # Firestone network/cache completely unavailable -> graceful fail-soft to HSReplay
+                w_hsr_norm = 1.0
+                base_score = sc_hsr
+                drawn_wr, deck_wr, games, from_pub, resolved_id = dwr_hsr, deck_hsr, n_hsr, True, rid_hsr
+                extra_notes.append("Firestone离线回退HSR")
+            else:
+                heur = self.heuristic_base_score(card_id)
+                base_score, drawn_wr, deck_wr, games, from_pub, resolved_id = heur, None, None, 0, False, card_id
+        else:
+            # Multi-source weighted fusion (Firestone + HSReplay ONLY)
+            prior_fs, prior_hsr = (
+                _FUSION_PRIOR_UNDERGROUND if norm_mode == "underground" else _FUSION_PRIOR_NORMAL
+            )
+            eff_w_fs = prior_fs * (float(n_fs) / (float(n_fs) + _FUSION_K_EFF)) if (pub_fs and n_fs > 0) else 0.0
+            eff_w_hsr = prior_hsr * (float(n_hsr) / (float(n_hsr) + _FUSION_K_EFF)) if (pub_hsr and n_hsr > 0) else 0.0
+            total_w = eff_w_fs + eff_w_hsr
+            if total_w > 1e-9:
+                w_fs_norm = eff_w_fs / total_w
+                w_hsr_norm = eff_w_hsr / total_w
+                fused = w_fs_norm * fs_score_adj + w_hsr_norm * sc_hsr + w_fs_norm * hw_delta
+                base_score = max(2.0, min(98.5, fused))
+                from_pub = True
+                if w_fs_norm >= w_hsr_norm:
+                    drawn_wr, deck_wr, games, resolved_id = dwr_fs, deck_fs, n_fs, rid_fs
+                else:
+                    drawn_wr, deck_wr, games, resolved_id = dwr_hsr, deck_hsr, n_hsr, rid_hsr
+            else:
+                heur = self.heuristic_base_score(card_id)
+                base_score, drawn_wr, deck_wr, games, from_pub, resolved_id = heur, None, None, 0, False, card_id
+
+        # 5) Build per-source transparency payload for overlay plaques & cockpit UI
+        source_entries: list[dict[str, Any]] = []
+        if pub_fs:
+            fs_base_wr = self._source_class_baseline(snap_fs, hero_class)
+            fs_disp_wr = dwr_fs if dwr_fs is not None else deck_fs
+            fs_impact = (fs_disp_wr - fs_base_wr) if fs_disp_wr is not None else None
+            source_entries.append(
+                {
+                    "key": "firestone",
+                    "label": "Firestone",
+                    "short_label": "火石",
+                    "score": round(fs_score_adj, 1),
+                    "win_rate": round(fs_disp_wr, 1) if fs_disp_wr is not None else None,
+                    "impact": round(fs_impact, 1) if fs_impact is not None else None,
+                    "high_win_pick_rate": round(hw_pr, 1) if hw_pr is not None else None,
+                    "num_games": int(n_fs),
+                    "weight": round(w_fs_norm, 2),
+                    "active": w_fs_norm > 0.0,
+                    "metric": "drawn" if dwr_fs is not None else "deck",
+                }
+            )
+        if pub_hsr:
+            hsr_base_wr = self._source_class_baseline(snap_hsr, hero_class)
+            hsr_disp_wr = dwr_hsr if dwr_hsr is not None else deck_hsr
+            hsr_impact = (hsr_disp_wr - hsr_base_wr) if hsr_disp_wr is not None else None
+            source_entries.append(
+                {
+                    "key": "hsreplay",
+                    "label": "HSReplay",
+                    "short_label": "HSR",
+                    "score": round(sc_hsr, 1),
+                    "win_rate": round(hsr_disp_wr, 1) if hsr_disp_wr is not None else None,
+                    "impact": round(hsr_impact, 1) if hsr_impact is not None else None,
+                    "high_win_pick_rate": None,
+                    "num_games": int(n_hsr),
+                    "weight": round(w_hsr_norm, 2),
+                    "active": w_hsr_norm > 0.0,
+                    "metric": "drawn" if dwr_hsr is not None else "deck",
+                }
+            )
+
+        return base_score, drawn_wr, deck_wr, games, from_pub, resolved_id, tuple(source_entries), extra_notes
+
     # --------------------------------------------------------- Phase Dispatch
     def decide_draft(self, obs: DraftObservation) -> DraftDecision:
-        snap = self.feed.snapshot(allow_network=self._allow_network)
+        snap_hsr, snap_fs, primary_snap = self._resolve_snapshots(
+            obs.arena_mode,
+            need_packages=(obs.phase == "LEGENDARY_PACKAGE_PICK"),
+        )
         if obs.phase == "HERO_PICK":
-            return self._decide_hero(obs, snap)
+            return self._decide_hero(obs, snap_hsr, snap_fs)
         if obs.phase == "REDRAFT_CUT":
-            return self._decide_redraft_cut(obs, snap)
+            return self._decide_redraft_cut(obs, snap_hsr, snap_fs, primary_snap)
         if obs.phase == "LEGENDARY_PACKAGE_PICK":
-            return self._decide_legendary_package(obs, snap)
-        return self._decide_card_pick(obs, snap)
+            return self._decide_legendary_package(obs, snap_hsr, snap_fs, primary_snap)
+        return self._decide_card_pick(obs, snap_hsr, snap_fs, primary_snap)
 
     @staticmethod
     def _mode_source_note(obs: DraftObservation, snap: Optional[ArenaStatsSnapshot]) -> str:
@@ -1204,39 +1479,101 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
     def _decide_hero(
         self,
         obs: DraftObservation,
-        snap: Optional[ArenaStatsSnapshot],
+        snap_hsr: Optional[ArenaStatsSnapshot],
+        snap_fs: Optional[ArenaStatsSnapshot],
     ) -> DraftDecision:
-        any_live_tiers = bool(
-            snap is not None and any(t.sample_games > 0 for t in snap.class_tiers.values())
+        norm_mode = "underground" if str(obs.arena_mode or "").strip().lower() == "underground" else "normal"
+        prior_fs, prior_hsr = (
+            _FUSION_PRIOR_UNDERGROUND if norm_mode == "underground" else _FUSION_PRIOR_NORMAL
         )
-        measured_count = (
-            sum(1 for t in snap.class_tiers.values() if t.sample_games > 0) if snap is not None else 0
-        )
-        source_note = self._mode_source_note(obs, snap)
+
+        # Compute fused class ranking across all measured classes so `class_rank` is accurate
+        fused_class_scores: dict[str, float] = {}
+        for cls_k in ARENA_CLASSES:
+            t_fs = snap_fs.class_tiers.get(cls_k) if snap_fs else None
+            t_hsr = snap_hsr.class_tiers.get(cls_k) if snap_hsr else None
+            ok_fs = t_fs is not None and t_fs.sample_games > 0
+            ok_hsr = t_hsr is not None and t_hsr.sample_games > 0
+            if self.draft_source == "hsreplay":
+                if ok_hsr:
+                    assert t_hsr is not None
+                    fused_class_scores[cls_k] = t_hsr.score_100
+            elif self.draft_source == "firestone":
+                if ok_fs:
+                    assert t_fs is not None
+                    fused_class_scores[cls_k] = t_fs.score_100
+                elif snap_fs is None and ok_hsr:
+                    assert t_hsr is not None
+                    fused_class_scores[cls_k] = t_hsr.score_100
+            else:
+                if ok_fs and ok_hsr:
+                    assert t_fs is not None and t_hsr is not None
+                    fused_class_scores[cls_k] = prior_fs * t_fs.score_100 + prior_hsr * t_hsr.score_100
+                elif ok_fs:
+                    assert t_fs is not None
+                    fused_class_scores[cls_k] = t_fs.score_100
+                elif ok_hsr:
+                    assert t_hsr is not None
+                    fused_class_scores[cls_k] = t_hsr.score_100
+
+        ranked_all = sorted(fused_class_scores.items(), key=lambda kv: (-kv[1], kv[0]))
+        fused_rank_map = {cls_k: idx for idx, (cls_k, _) in enumerate(ranked_all, start=1)}
+        measured_count = len(fused_rank_map)
+        any_live_tiers = measured_count > 0
+
+        primary_snap = snap_fs if (self.draft_source in ("fusion", "firestone") and snap_fs is not None) else snap_hsr
+        source_note = self._mode_source_note(obs, primary_snap)
         evals: list[DraftCandidateEval] = []
         for cand in obs.candidates:
             cls = str(cand.hero_class or cand.card_id or "").strip().upper()
             if cls not in ARENA_CLASSES and cand.card_id in self.cards_by_id:
                 cls = str(self.cards_by_id[cand.card_id].get("cardClass") or "").upper()
             zh = cand.name_zh or CLASS_ZH_LABELS.get(cls, cls or f"英雄{cand.slot + 1}")
-            tier = snap.class_tiers.get(cls) if snap else None
-            if tier is not None and tier.sample_games > 0:
-                score = tier.score_100
-                wr = tier.win_rate
-                rank_val: Optional[int] = tier.rank
+            t_fs = snap_fs.class_tiers.get(cls) if snap_fs else None
+            t_hsr = snap_hsr.class_tiers.get(cls) if snap_hsr else None
+            ok_fs = t_fs is not None and t_fs.sample_games > 0
+            ok_hsr = t_hsr is not None and t_hsr.sample_games > 0
+
+            w_fs_norm = 0.0
+            w_hsr_norm = 0.0
+            active_tier = None
+            if cls in fused_class_scores:
+                score = fused_class_scores[cls]
+                if self.draft_source == "hsreplay" and ok_hsr:
+                    w_hsr_norm = 1.0
+                    active_tier = t_hsr
+                elif self.draft_source == "firestone":
+                    if ok_fs:
+                        w_fs_norm = 1.0
+                        active_tier = t_fs
+                    elif ok_hsr:
+                        w_hsr_norm = 1.0
+                        active_tier = t_hsr
+                else:
+                    if ok_fs and ok_hsr:
+                        w_fs_norm, w_hsr_norm = prior_fs, prior_hsr
+                        active_tier = t_fs
+                    elif ok_fs:
+                        w_fs_norm = 1.0
+                        active_tier = t_fs
+                    elif ok_hsr:
+                        w_hsr_norm = 1.0
+                        active_tier = t_hsr
+
+                assert active_tier is not None
+                wr: Optional[float] = active_tier.win_rate
+                rank_val: Optional[int] = fused_rank_map.get(cls, active_tier.rank)
                 denom = max(measured_count, 1)
-                fit_tags_list = [f"职业排名 #{tier.rank}/{denom}"]
+                fit_tags_list = [f"职业排名 #{rank_val}/{denom}"]
                 if source_note:
                     fit_tags_list.append(source_note)
                 fit_tags = tuple(fit_tags_list)
                 note_suffix = f" · {source_note}" if source_note else ""
-                reason = f"{tier.name_zh}校正估计胜率 {tier.win_rate:.1f}%（第 {tier.rank}/{denom} 位{note_suffix}）"
+                reason = f"{active_tier.name_zh}校正估计胜率 {active_tier.win_rate:.1f}%（第 {rank_val}/{denom} 位{note_suffix}）"
                 from_pub = True
-                games = tier.sample_games
+                games = active_tier.sample_games
                 metric = "class"
             elif any_live_tiers:
-                # Partial snapshot: unmeasured class stays neutral 50.0 instead of letting hardcoded offline
-                # prior (e.g. DK 64) outrank the #1 measured class on a single-class snapshot.
                 score = 50.0
                 wr = None
                 rank_val = None
@@ -1254,6 +1591,43 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                 from_pub = False
                 games = 0
                 metric = "none"
+
+            src_entries: list[dict[str, Any]] = []
+            if ok_fs and t_fs is not None:
+                src_entries.append(
+                    {
+                        "key": "firestone",
+                        "label": "Firestone",
+                        "short_label": "火石",
+                        "score": round(t_fs.score_100, 1),
+                        "win_rate": round(t_fs.win_rate, 1),
+                        "impact": None,
+                        "high_win_pick_rate": None,
+                        "num_games": int(t_fs.sample_games),
+                        "weight": round(w_fs_norm, 2),
+                        "active": w_fs_norm > 0.0,
+                        "metric": "class",
+                        "class_rank": int(t_fs.rank),
+                    }
+                )
+            if ok_hsr and t_hsr is not None:
+                src_entries.append(
+                    {
+                        "key": "hsreplay",
+                        "label": "HSReplay",
+                        "short_label": "HSR",
+                        "score": round(t_hsr.score_100, 1),
+                        "win_rate": round(t_hsr.win_rate, 1),
+                        "impact": None,
+                        "high_win_pick_rate": None,
+                        "num_games": int(t_hsr.sample_games),
+                        "weight": round(w_hsr_norm, 2),
+                        "active": w_hsr_norm > 0.0,
+                        "metric": "class",
+                        "class_rank": int(t_hsr.rank),
+                    }
+                )
+
             evals.append(
                 DraftCandidateEval(
                     slot=cand.slot,
@@ -1271,6 +1645,7 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                     reason=reason,
                     win_rate_metric=metric,
                     data_source_note=source_note,
+                    source_scores=tuple(src_entries),
                 )
             )
 
@@ -1293,32 +1668,71 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
             provider_id=self.provider_id,
         )
 
+    def _package_wr_to_score(
+        self,
+        pkg_wr: float,
+        hero_class: str,
+        snap_hsr: ArenaStatsSnapshot,
+    ) -> float:
+        cls_key = str(hero_class or "").strip().upper()
+        bucket = snap_hsr.package_win_rates.get(cls_key) or snap_hsr.package_win_rates.get("ALL") or {}
+        vals = [float(v) for v in bucket.values() if 0.0 < float(v) < 100.0]
+        if len(vals) >= 4:
+            med, sig = _median_and_mad_sigma(vals, min_sigma=2.0)
+        else:
+            med, sig = snap_hsr.pool_median_drawn_wr, max(2.0, snap_hsr.pool_sigma_drawn_wr)
+        return max(2.0, min(98.5, logistic_score((pkg_wr - med) / sig)))
+
     def _decide_legendary_package(
         self,
         obs: DraftObservation,
-        snap: Optional[ArenaStatsSnapshot],
+        snap_hsr: Optional[ArenaStatsSnapshot],
+        snap_fs: Optional[ArenaStatsSnapshot],
+        primary_snap: Optional[ArenaStatsSnapshot],
     ) -> DraftDecision:
-        source_note = self._mode_source_note(obs, snap)
+        source_note = self._mode_source_note(obs, primary_snap)
         evals: list[DraftCandidateEval] = []
         for cand in obs.candidates:
-            base, drawn_wr, deck_wr, games, from_pub, resolved_id = self.score_single_card_base(
-                cand.card_id, obs.hero_class, snap
+            base, drawn_wr, deck_wr, games, from_pub, resolved_id, key_sources, extra_notes = (
+                self._score_single_card_multi(
+                    cand.card_id,
+                    obs.hero_class,
+                    obs.arena_mode,
+                    snap_hsr,
+                    snap_fs,
+                    apply_outside_bucket=False,
+                )
             )
             pkg_ids = cand.package_card_ids
-            if not pkg_ids and snap is not None:
-                pkg_ids = snap.lookup_package_ids(resolved_id) or snap.lookup_package_ids(cand.card_id)
-                if not pkg_ids:
+            if not pkg_ids:
+                for pkg_snap in (snap_hsr, snap_fs):
+                    if pkg_snap is None:
+                        continue
+                    pkg_ids = pkg_snap.lookup_package_ids(resolved_id) or pkg_snap.lookup_package_ids(cand.card_id)
+                    if pkg_ids:
+                        break
                     for alias in self._ensure_reprint_groups().get(cand.card_id, ()):
-                        pkg_ids = snap.lookup_package_ids(alias)
+                        pkg_ids = pkg_snap.lookup_package_ids(alias)
                         if pkg_ids:
                             break
+                    if pkg_ids:
+                        break
             pkg_names = cand.package_names_zh or tuple(self.card_name_zh(pid) for pid in pkg_ids)
 
             group_cards = [resolved_id or cand.card_id, *pkg_ids]
             member_scores: list[float] = []
+            fs_member_scores: list[float] = []
+            hsr_member_scores: list[float] = []
             any_pub = from_pub
             for idx, m_cid in enumerate(group_cards):
-                m_base, _mdwr, _mwr, _m_games, m_pub, _ = self.score_single_card_base(m_cid, obs.hero_class, snap)
+                m_base, _mdwr, _mwr, _m_games, m_pub, _, m_srcs, _ = self._score_single_card_multi(
+                    m_cid,
+                    obs.hero_class,
+                    obs.arena_mode,
+                    snap_hsr,
+                    snap_fs,
+                    apply_outside_bucket=False,
+                )
                 any_pub = any_pub or m_pub
                 other_in_group = tuple(c for j, c in enumerate(group_cards) if j != idx)
                 m_curve, m_syn, _ = self.compute_deck_fit_breakdown(
@@ -1327,18 +1741,45 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                     hero_class=obs.hero_class,
                     pick_index=obs.pick_index,
                     total_picks=obs.total_picks,
-                    stats_snapshot=snap,
+                    stats_snapshot=primary_snap,
                 )
                 member_scores.append(max(1.0, min(99.5, m_base + m_curve + m_syn)))
+                for s_item in m_srcs:
+                    if s_item["key"] == "firestone":
+                        fs_member_scores.append(float(s_item["score"]))
+                    elif s_item["key"] == "hsreplay":
+                        hsr_member_scores.append(float(s_item["score"]))
 
             mean_sc = sum(member_scores) / len(member_scores)
             best_sc = max(member_scores)
             # BestCardTilt: 1st pick is the run's guaranteed bomb opportunity
-            group_total = max(1.0, min(99.5, mean_sc + 0.35 * (best_sc - mean_sc)))
+            member_group_sc = max(1.0, min(99.5, mean_sc + 0.35 * (best_sc - mean_sc)))
+
+            # Blend with authoritative HSReplay measured whole-package (1+3) win rate when available
+            pkg_wr: Optional[float] = None
+            if (
+                self._enable_package_winrate_blend
+                and snap_hsr is not None
+                and self.draft_source in ("fusion", "hsreplay")
+            ):
+                pkg_wr = snap_hsr.lookup_package_win_rate(resolved_id, obs.hero_class) or snap_hsr.lookup_package_win_rate(
+                    cand.card_id, obs.hero_class
+                )
+            if pkg_wr is not None and snap_hsr is not None:
+                pkg_measured_sc = self._package_wr_to_score(pkg_wr, obs.hero_class, snap_hsr)
+                w_pkg = _PKG_MEASURED_BLEND_WEIGHT if self.draft_source == "hsreplay" else 0.45
+                group_total = max(1.0, min(99.5, w_pkg * pkg_measured_sc + (1.0 - w_pkg) * member_group_sc))
+                any_pub = True
+            else:
+                group_total = member_group_sc
+
             syn_delta = group_total - base
             zh_name = cand.name_zh or self.card_name_zh(resolved_id or cand.card_id)
             pkg_desc = f" + 组合[{'/'.join(pkg_names)}]" if pkg_names else ""
-            if drawn_wr is not None:
+            if pkg_wr is not None:
+                wr_desc = f"整包胜率 {pkg_wr:.1f}%"
+                metric = "deck"
+            elif drawn_wr is not None:
                 wr_desc = f"抽到胜率 {drawn_wr:.1f}%"
                 metric = "drawn"
             elif deck_wr is not None:
@@ -1352,9 +1793,53 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                 metric = "none"
             if source_note and any_pub:
                 wr_desc = f"{wr_desc} · {source_note}"
-            pkg_fit_notes: list[str] = []
+            pkg_fit_notes: list[str] = list(extra_notes)
+            if pkg_wr is not None:
+                pkg_fit_notes.append(f"整包胜率 {pkg_wr:.1f}%")
             if pkg_names:
                 pkg_fit_notes.append(f"组合包加权({syn_delta:+.1f})")
+
+            # Build package-level per-source summary entries for plaque display
+            pkg_source_entries: list[dict[str, Any]] = []
+            key_src_map = {item["key"]: item for item in key_sources}
+            if fs_member_scores:
+                fs_mean = sum(fs_member_scores) / len(fs_member_scores)
+                fs_tilt = max(1.0, min(99.5, fs_mean + 0.35 * (max(fs_member_scores) - fs_mean)))
+                base_item = key_src_map.get("firestone") or {}
+                pkg_source_entries.append(
+                    {
+                        **base_item,
+                        "key": "firestone",
+                        "label": "Firestone",
+                        "short_label": "火石",
+                        "score": round(fs_tilt, 1),
+                        "active": self.draft_source in ("fusion", "firestone"),
+                    }
+                )
+            if hsr_member_scores or pkg_wr is not None:
+                hsr_tilt = (
+                    max(1.0, min(99.5, (sum(hsr_member_scores) / len(hsr_member_scores)) + 0.35 * (max(hsr_member_scores) - (sum(hsr_member_scores) / len(hsr_member_scores)))))
+                    if hsr_member_scores
+                    else 50.0
+                )
+                hsr_disp_sc = (
+                    self._package_wr_to_score(pkg_wr, obs.hero_class, snap_hsr)
+                    if (pkg_wr is not None and snap_hsr is not None)
+                    else hsr_tilt
+                )
+                base_item = key_src_map.get("hsreplay") or {}
+                pkg_source_entries.append(
+                    {
+                        **base_item,
+                        "key": "hsreplay",
+                        "label": "HSReplay",
+                        "short_label": "HSR",
+                        "score": round(hsr_disp_sc, 1),
+                        "win_rate": round(pkg_wr, 1) if pkg_wr is not None else base_item.get("win_rate"),
+                        "active": self.draft_source in ("fusion", "hsreplay"),
+                    }
+                )
+
             evals.append(
                 DraftCandidateEval(
                     slot=cand.slot,
@@ -1364,8 +1849,7 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                     base_score=base,
                     synergy_delta=syn_delta,
                     drawn_win_rate=drawn_wr,
-                    deck_win_rate=deck_wr,
-                    # Keep primary card's own sample count strictly paired with primary card's win-rate
+                    deck_win_rate=pkg_wr if pkg_wr is not None else deck_wr,
                     num_games=games,
                     from_public_stats=any_pub,
                     package_card_ids=tuple(pkg_ids),
@@ -1375,6 +1859,7 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                     package_mean_score=mean_sc,
                     win_rate_metric=metric,
                     data_source_note=source_note if any_pub else "",
+                    source_scores=tuple(pkg_source_entries),
                 )
             )
 
@@ -1400,13 +1885,22 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
     def _decide_card_pick(
         self,
         obs: DraftObservation,
-        snap: Optional[ArenaStatsSnapshot],
+        snap_hsr: Optional[ArenaStatsSnapshot],
+        snap_fs: Optional[ArenaStatsSnapshot],
+        primary_snap: Optional[ArenaStatsSnapshot],
     ) -> DraftDecision:
-        source_note = self._mode_source_note(obs, snap)
+        source_note = self._mode_source_note(obs, primary_snap)
         evals: list[DraftCandidateEval] = []
         for cand in obs.candidates:
-            base, drawn_wr, deck_wr, games, from_pub, resolved_id = self.score_single_card_base(
-                cand.card_id, obs.hero_class, snap
+            base, drawn_wr, deck_wr, games, from_pub, resolved_id, source_entries, extra_notes = (
+                self._score_single_card_multi(
+                    cand.card_id,
+                    obs.hero_class,
+                    obs.arena_mode,
+                    snap_hsr,
+                    snap_fs,
+                    apply_outside_bucket=True,
+                )
             )
             eff_id = resolved_id or cand.card_id
             curve_delta, syn_delta, fit_notes = self.compute_deck_fit_breakdown(
@@ -1415,11 +1909,11 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                 hero_class=obs.hero_class,
                 pick_index=obs.pick_index,
                 total_picks=obs.total_picks,
-                stats_snapshot=snap,
+                stats_snapshot=primary_snap,
             )
             raw_total = base + curve_delta + syn_delta
             total = max(1.0, min(99.5, raw_total))
-            notes_out = list(fit_notes)
+            notes_out = [*extra_notes, *fit_notes]
             if raw_total > 99.55:
                 notes_out.append("总分封顶")
             elif raw_total < 0.95:
@@ -1436,6 +1930,9 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
             else:
                 parts.append("离线元数据评分")
                 metric = "none"
+            if len(source_entries) >= 2:
+                src_brief = " / ".join(f"{s['short_label']}{s['score']:.1f}" for s in source_entries)
+                parts.append(src_brief)
             if source_note and from_pub:
                 parts.append(source_note)
             if notes_out:
@@ -1457,6 +1954,7 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                     reason=" · ".join(parts),
                     win_rate_metric=metric,
                     data_source_note=source_note if from_pub else "",
+                    source_scores=source_entries,
                 )
             )
 
@@ -1489,7 +1987,9 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
     def _decide_redraft_cut(
         self,
         obs: DraftObservation,
-        snap: Optional[ArenaStatsSnapshot],
+        snap_hsr: Optional[ArenaStatsSnapshot],
+        snap_fs: Optional[ArenaStatsSnapshot],
+        primary_snap: Optional[ArenaStatsSnapshot],
     ) -> DraftDecision:
         """Rank the post-loss deck ascending globally; only pick a visible slot if it matches a global cut target."""
         deck = list(obs.drafted_card_ids)
@@ -1519,9 +2019,11 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
         scored_deck: list[tuple[float, str, int]] = []
         for idx, cid in enumerate(deck):
             rest = tuple(deck[:idx] + deck[idx + 1 :])
-            base, *_ = self.score_single_card_base(cid, obs.hero_class, snap)
+            base, *_ = self._score_single_card_multi(
+                cid, obs.hero_class, obs.arena_mode, snap_hsr, snap_fs, apply_outside_bucket=True
+            )
             curve_d, syn_d, _ = self.compute_deck_fit_breakdown(
-                cid, rest, hero_class=obs.hero_class, pick_index=30, total_picks=30, stats_snapshot=snap
+                cid, rest, hero_class=obs.hero_class, pick_index=30, total_picks=30, stats_snapshot=primary_snap
             )
             scored_deck.append((max(1.0, min(99.5, base + curve_d + syn_d)), cid, idx))
         scored_deck.sort(key=lambda item: (item[0], item[1], item[2]))
@@ -1530,18 +2032,33 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
         evals: list[DraftCandidateEval] = []
         if obs.candidates:
             for cand in obs.candidates:
-                base, drawn_wr, deck_wr, games, from_pub, resolved_id = self.score_single_card_base(
-                    cand.card_id, obs.hero_class, snap
+                base, drawn_wr, deck_wr, games, from_pub, resolved_id, source_entries, _ = (
+                    self._score_single_card_multi(
+                        cand.card_id,
+                        obs.hero_class,
+                        obs.arena_mode,
+                        snap_hsr,
+                        snap_fs,
+                        apply_outside_bucket=True,
+                    )
                 )
                 eff_id = resolved_id or cand.card_id
                 rest = list(deck)
-                cand_aliases = self._same_card_aliases(cand.card_id, snap) | self._same_card_aliases(eff_id, snap)
+                cand_aliases = (
+                    self._same_card_aliases(cand.card_id, primary_snap)
+                    | self._same_card_aliases(eff_id, primary_snap)
+                )
                 for rem_i, d_cid in enumerate(rest):
                     if d_cid in cand_aliases:
                         rest.pop(rem_i)
                         break
                 curve_d, syn_d, notes = self.compute_deck_fit_breakdown(
-                    eff_id, tuple(rest), hero_class=obs.hero_class, pick_index=30, total_picks=30, stats_snapshot=snap
+                    eff_id,
+                    tuple(rest),
+                    hero_class=obs.hero_class,
+                    pick_index=30,
+                    total_picks=30,
+                    stats_snapshot=primary_snap,
                 )
                 tot = max(1.0, min(99.5, base + curve_d + syn_d))
                 metric = "drawn" if drawn_wr is not None else ("deck" if deck_wr is not None else "none")
@@ -1561,15 +2078,16 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                         fit_notes=tuple(notes),
                         reason=" · ".join(notes) if notes else "低边际贡献待剔除",
                         win_rate_metric=metric,
+                        source_scores=source_entries,
                     )
                 )
 
             if recommended_cuts:
-                # Match visible slots against the authoritative global cut list (priority order preserved!)
                 cut_rank_by_slot: list[tuple[int, float, int, DraftCandidateEval]] = []
                 for ev in evals:
-                    ev_aliases = self._same_card_aliases(ev.card_id, snap) | self._same_card_aliases(
-                        obs.candidates[evals.index(ev)].card_id, snap
+                    ev_aliases = (
+                        self._same_card_aliases(ev.card_id, primary_snap)
+                        | self._same_card_aliases(obs.candidates[evals.index(ev)].card_id, primary_snap)
                     )
                     best_rank = None
                     for r_idx, target_cid in enumerate(recommended_cuts):
@@ -1594,7 +2112,6 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                         provider_id=self.provider_id,
                     )
 
-                # None of the global cut targets is currently visible in the scrolled deck list -> do NOT misclick!
                 top_target = recommended_cuts[0]
                 top_zh = self.card_name_zh(top_target)
                 top_sc = scored_deck[0][0]
@@ -1610,7 +2127,6 @@ class PublicArenaDraftStrategy(ArenaDraftProvider):
                     provider_id=self.provider_id,
                 )
 
-            # Fallback only when full deck log is unavailable (deck == []): evaluate visible candidates
             weakest = min(evals, key=lambda e: (e.total_score, e.card_id, e.slot))
             return DraftDecision(
                 phase="REDRAFT_CUT",

@@ -62,6 +62,12 @@ HAND_CARD_X: tuple[tuple[int, ...], ...] = (
 MY_HERO_BOX = Rect(912, 795, 1008, 905)
 OPPO_HERO_BOX = Rect(912, 145, 1008, 255)
 END_TURN_BOX = Rect(1525, 482, 1595, 518)
+# Retry click zones shifted left onto the inner-left half of the End Turn button
+# to avoid right-side embedded overlay panels (e.g. NetEase Box right deck tracker / turn timer).
+END_TURN_RETRY_BOXES: tuple[Rect, ...] = (
+    Rect(1500, 484, 1544, 516),
+    Rect(1512, 488, 1556, 518),
+)
 HERO_POWER_BOX = Rect(1114, 814, 1186, 886)
 MIDDLE_PLAY_BOX = Rect(780, 440, 1140, 560)
 MY_DECK_BOX = Rect(1595, 580, 1675, 700)

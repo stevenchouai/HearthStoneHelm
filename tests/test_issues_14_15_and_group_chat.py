@@ -117,6 +117,93 @@ def test_issue14_unselected_deck_grey_start_button_blocks_click(monkeypatch):
     next_state = fsm_action.ChoosingHeroAction()
     assert clicked == [], "Must NOT click grey Start button when no deck is selected"
     assert next_state == fsm_action.FSM_CHOOSING_HERO
+    assert fsm_action.choose_hero_count == 0, "Waiting for deck selection must not burn choose_hero_count"
+
+
+def test_desktop_start_button_borderline_score_and_color_glow_guard(monkeypatch):
+    """Regression: desktop 1920x1080 active glowing Start button scoring 0.7967 (just under 0.80)
+    must pass cleanly, while a truly desaturated grey Start button on a colorful deck-select
+    screen must remain blocked even if grayscale NCC is high, and waiting must not hit FSM_ERROR.
+    """
+    from hpc_operator.actuator import battle_entry, fsm_action
+
+    assert battle_entry.ncc_threshold("start") == battle_entry.START_NCC_MIN
+    assert battle_entry.ncc_threshold("start") < 0.7963
+    assert battle_entry.ncc_threshold("traditional") == battle_entry.NCC_MIN
+
+    # Warm colorful tavern deck-select frame (BGR)
+    def _make_deck_frame(start_bgr: tuple[int, int, int]) -> np.ndarray:
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        frame[:, :] = (42, 88, 148)  # warm tavern wood
+        frame[865:935, 1325:1475] = start_bgr
+        return frame
+
+    # Case 1: Desktop active glowing blue Start button with score=0.7967 -> clickable!
+    active_frame = _make_deck_frame((220, 155, 35))
+    ui_borderline = {
+        "state": "deck_select",
+        "start": {"visible": True, "score": 0.7967, "point": [1400, 900]},
+        "source_size": [1920, 1080],
+    }
+    ok, diag = battle_entry.start_button_clickable(active_frame, ui_borderline)
+    assert ok is True
+    assert diag["reason"] == "template_ok"
+    assert diag["greyed_out"] is False
+
+    # Case 2: Exotic scaling drops NCC to 0.67, but glowing cyan-blue orb rescues it!
+    ui_low_ncc_glow = {
+        "state": "deck_select",
+        "start": {"visible": False, "score": 0.6712, "point": [1400, 900]},
+        "source_size": [1920, 1017],
+    }
+    ok_rescue, diag_rescue = battle_entry.start_button_clickable(active_frame, ui_low_ncc_glow)
+    assert ok_rescue is True
+    assert diag_rescue["reason"] == "glow_rescue"
+
+    # Case 3: Truly greyed-out Start button on colorful tavern frame is blocked even at score=0.82!
+    grey_frame = _make_deck_frame((92, 92, 92))
+    ui_grey = {
+        "state": "deck_select",
+        "start": {"visible": True, "score": 0.8210, "point": [1400, 900]},
+        "source_size": [1920, 1080],
+    }
+    ok_grey, diag_grey = battle_entry.start_button_clickable(grey_frame, ui_grey)
+    assert ok_grey is False
+    assert diag_grey["reason"] == "greyed_out"
+    assert diag_grey["greyed_out"] is True
+
+    # Case 4: Dimmed Start button behind matching spinner (mean_luma < 68) does NOT trigger glow rescue
+    dim_frame = _make_deck_frame((65, 45, 12))
+    ok_dim, _ = battle_entry.start_button_clickable(dim_frame, ui_low_ncc_glow)
+    assert ok_dim is False
+
+    # Case 5: ChoosingHeroAction clicks match_opponent cleanly on active 0.7967 frame
+    monkeypatch.setattr(fsm_action, "quitting_flag", False)
+    monkeypatch.setattr(fsm_action, "stop_after_current_game", False)
+    monkeypatch.setattr(fsm_action, "choose_hero_count", 0)
+    monkeypatch.setattr(fsm_action, "print_out", lambda: None)
+    monkeypatch.setattr(fsm_action, "_try_click_offline_reconnect", lambda: False)
+    monkeypatch.setattr(fsm_action, "_abort_if_box_crashed", lambda **kw: False)
+    monkeypatch.setattr(fsm_action, "_read_rank_target", lambda **kw: "")
+    monkeypatch.setattr(fsm_action, "_start_milestone", lambda *a, **kw: None)
+    monkeypatch.setattr(fsm_action.time, "sleep", lambda *a, **kw: None)
+
+    monkeypatch.setattr(battle_entry, "capture_client_frame", lambda: (active_frame, None))
+    monkeypatch.setattr(battle_entry, "identify", lambda frame, config=None: ui_borderline)
+    clicked = []
+    monkeypatch.setattr(fsm_action.click, "run_hearthstone_action", lambda fn: clicked.append(fn))
+    assert fsm_action.ChoosingHeroAction() == fsm_action.FSM_MATCHING
+    assert clicked == [fsm_action.click.match_opponent]
+
+    # Case 6: Waiting >20 cycles on a greyed-out Start button never hits FSM_ERROR
+    clicked.clear()
+    fsm_action.choose_hero_count = 0
+    monkeypatch.setattr(battle_entry, "capture_client_frame", lambda: (grey_frame, None))
+    monkeypatch.setattr(battle_entry, "identify", lambda frame, config=None: ui_grey)
+    for _ in range(25):
+        assert fsm_action.ChoosingHeroAction() == fsm_action.FSM_CHOOSING_HERO
+    assert clicked == []
+    assert fsm_action.choose_hero_count == 0
 
 
 # ---------------------------------------------------------------------------

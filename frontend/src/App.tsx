@@ -108,6 +108,7 @@ function InnerShell({
       : 'is-electron-mac';
 
   const statusFailCountRef = useRef(0);
+  const statusPollMsRef = useRef(1000);
   const fetchStatus = useCallback(async () => {
     const request = ++statusRequest.current;
     try {
@@ -118,6 +119,17 @@ function InnerShell({
         if (statusFailCountRef.current >= 3) setConnected(false);
         return;
       }
+      const arenaSnap = snap.arena;
+      const arenaDraftPhase = arenaSnap?.draft_overlay?.phase || '';
+      const arenaStage = arenaSnap?.stage || '';
+      const isArenaDraftingNow = Boolean(
+        arenaSnap?.running &&
+          (
+            ['HERO_PICK', 'LEGENDARY_PACKAGE_PICK', 'CARD_PICK', 'REDRAFT_PICK', 'REDRAFT_CUT'].includes(arenaDraftPhase) ||
+            ['hero_pick', 'legendary_pick', 'card_pick', 'redraft_pick', 'redraft_cut'].includes(arenaStage)
+          )
+      );
+      statusPollMsRef.current = isArenaDraftingNow ? 200 : 1000;
       statusFailCountRef.current = 0;
       setStatus(snap);
       setConnected(true);
@@ -147,7 +159,7 @@ function InnerShell({
     let timer: number | undefined;
     const pollStatus = async () => {
       await fetchStatus();
-      if (active) timer = window.setTimeout(pollStatus, 1000);
+      if (active) timer = window.setTimeout(pollStatus, statusPollMsRef.current);
     };
 
     void pollStatus();

@@ -1030,11 +1030,51 @@ def _name_matches(ocr_name, card_name):
     return card_names_match(ocr_name, card_name)
 
 
+_UNPLAYABLE_HAND_OPTION_ERRORS = frozenset({
+    "REQ_ENOUGH_MANA",
+    "REQ_ENOUGH_HEALTH",
+    "REQ_ENOUGH_CORPSES",
+    "REQ_MINION_CAP",
+    "REQ_LITERALLY_UNPLAYABLE",
+})
+
+
+def _ensure_hand_card_playable(card, state) -> None:
+    """Reject stale PLAY_CARD recommendations when Power.log explicitly marks the card unplayable."""
+    options = getattr(state, "power_options", None)
+    if not isinstance(options, dict) or not options:
+        return
+    entity_id = getattr(card, "entity_id", None)
+    if entity_id is None:
+        return
+    option = options.get(entity_id)
+    if option is None:
+        option = options.get(str(entity_id))
+    if not isinstance(option, dict):
+        return
+    opt_card_id = option.get("card_id")
+    card_id = getattr(card, "card_id", None)
+    if opt_card_id and card_id and opt_card_id != card_id:
+        return
+    opt_player = option.get("player")
+    my_player_id = getattr(state, "my_player_id", None)
+    if (
+        opt_player is not None
+        and my_player_id is not None
+        and str(opt_player) != str(my_player_id)
+    ):
+        return
+    err = str(option.get("error") or "").strip().upper()
+    if err in _UNPLAYABLE_HAND_OPTION_ERRORS:
+        raise RecommendationStateError(f"card_not_playable:{err.lower()}")
+
+
 def _adapt_play_card(proposed, state):
     index = proposed.source.index - 1
     if not 0 <= index < len(state.my_hand_cards):
         raise RecommendationStateError("hand_slot_out_of_range")
     card = state.my_hand_cards[index]
+    _ensure_hand_card_playable(card, state)
     gap = None
     board_side = "friendly"
     manual_target = None

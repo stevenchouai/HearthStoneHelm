@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional
 from ..paths import resolve_project_root, resolve_runtime_root
 
 DEFAULT_HSREPLAY_ARENA_URL = "https://hsreplay.net/api/v1/arena/card_stats/free/"
+DEFAULT_HSREPLAY_PACKAGES_URL = "https://hsreplay.net/api/v1/arena/card_packages/free/?format=json"
 DEFAULT_CACHE_TTL_SECONDS = 24 * 3600.0
 MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
 MAX_VALID_EPOCH = 4_102_444_800.0  # 2100-01-01T00:00:00Z
@@ -224,6 +225,11 @@ class CardArenaStat:
     drawn_win_rate_is_fallback: bool = False
     source_card_ids: tuple[str, ...] = ()
     primary_games: int = -1
+    outside_bucket_win_rate: Optional[float] = None
+    outside_bucket_games: int = 0
+    pick_rate: Optional[float] = None
+    high_win_pick_rate: Optional[float] = None
+    high_win_offered: int = 0
 
     def effective_source_ids(self) -> tuple[str, ...]:
         return self.source_card_ids if self.source_card_ids else (self.card_id,)
@@ -246,6 +252,11 @@ class CardArenaStat:
             "package_only": self.package_only,
             "package_key_card_ids": list(self.package_key_card_ids),
             "source_card_ids": list(self.effective_source_ids()),
+            "outside_bucket_win_rate": self.outside_bucket_win_rate,
+            "outside_bucket_games": self.outside_bucket_games,
+            "pick_rate": self.pick_rate,
+            "high_win_pick_rate": self.high_win_pick_rate,
+            "high_win_offered": self.high_win_offered,
         }
 
 
@@ -280,6 +291,11 @@ def _dedup_same_id_stat(existing: CardArenaStat, candidate: CardArenaStat) -> Ca
         drawn_win_rate_is_fallback=winner.drawn_win_rate_is_fallback,
         source_card_ids=winner.effective_source_ids(),
         primary_games=winner.effective_primary_games(),
+        outside_bucket_win_rate=winner.outside_bucket_win_rate,
+        outside_bucket_games=winner.outside_bucket_games,
+        pick_rate=winner.pick_rate,
+        high_win_pick_rate=winner.high_win_pick_rate,
+        high_win_offered=winner.high_win_offered,
     )
 
 
@@ -337,6 +353,36 @@ def merge_card_stats(a: CardArenaStat, b: CardArenaStat, *, sum_popularity: bool
     )
     pkg_keys = tuple(dict.fromkeys((*a.package_key_card_ids, *b.package_key_card_ids)))
     src_ids = tuple(dict.fromkeys((*a.effective_source_ids(), *b.effective_source_ids())))
+
+    ob_n_a = max(0, int(a.outside_bucket_games)) if a.outside_bucket_win_rate is not None else 0
+    ob_n_b = max(0, int(b.outside_bucket_games)) if b.outside_bucket_win_rate is not None else 0
+    ob_total = ob_n_a + ob_n_b
+    if ob_total > 0:
+        ob_wr: Optional[float] = (
+            (float(a.outside_bucket_win_rate or 0.0) * ob_n_a + float(b.outside_bucket_win_rate or 0.0) * ob_n_b)
+            / float(ob_total)
+        )
+    else:
+        ob_wr = primary.outside_bucket_win_rate
+
+    hw_n_a = max(0, int(a.high_win_offered)) if a.high_win_pick_rate is not None else 0
+    hw_n_b = max(0, int(b.high_win_offered)) if b.high_win_pick_rate is not None else 0
+    hw_total = hw_n_a + hw_n_b
+    if hw_total > 0:
+        hw_pr: Optional[float] = (
+            (float(a.high_win_pick_rate or 0.0) * hw_n_a + float(b.high_win_pick_rate or 0.0) * hw_n_b)
+            / float(hw_total)
+        )
+    else:
+        hw_pr = primary.high_win_pick_rate
+
+    pr_vals = [(float(x.pick_rate), max(1, int(x.num_games))) for x in (a, b) if x.pick_rate is not None]
+    if pr_vals:
+        pr_w = sum(w for _, w in pr_vals)
+        merged_pr: Optional[float] = sum(v * w for v, w in pr_vals) / float(pr_w)
+    else:
+        merged_pr = None
+
     return CardArenaStat(
         card_id=primary.card_id,
         win_rate=wr,
@@ -352,6 +398,11 @@ def merge_card_stats(a: CardArenaStat, b: CardArenaStat, *, sum_popularity: bool
         drawn_win_rate_is_fallback=dwr_fb,
         source_card_ids=src_ids,
         primary_games=primary_games,
+        outside_bucket_win_rate=ob_wr,
+        outside_bucket_games=ob_total,
+        pick_rate=merged_pr,
+        high_win_pick_rate=hw_pr,
+        high_win_offered=hw_total,
     )
 
 
@@ -431,6 +482,7 @@ class ArenaStatsSnapshot:
     data_window_label: str = ""
     data_source_label: str = ""
     has_usable_stats: bool = True
+    package_win_rates: dict[str, dict[str, float]] = field(default_factory=dict)
 
     def lookup_package_ids(self, key_card_id: str) -> tuple[str, ...]:
         """Resolve legendary companion cards by exact ID first, then legal reprint aliases."""
@@ -445,6 +497,23 @@ class ArenaStatsSnapshot:
             if found:
                 return tuple(found)
         return ()
+
+    def lookup_package_win_rate(self, key_card_id: str, hero_class: str = "") -> Optional[float]:
+        """Resolve measured whole-package (1+3) win rate for `key_card_id` in `hero_class` (falling back to ALL)."""
+        cid = str(key_card_id or "").strip()
+        if not cid or not self.package_win_rates:
+            return None
+        cls_key = str(hero_class or "").strip().upper()
+        cands = [cid, *(alt for alt in self.reprint_groups.get(cid, ()) if alt != cid)]
+        for bucket_key in ([cls_key, "ALL"] if cls_key and cls_key != "ALL" else ["ALL"]):
+            bucket = self.package_win_rates.get(bucket_key)
+            if not bucket:
+                continue
+            for key in cands:
+                val = bucket.get(key)
+                if val is not None:
+                    return float(val)
+        return None
 
 
 def _valid_rate(val: Any) -> Optional[float]:
@@ -602,6 +671,7 @@ def parse_hsreplay_arena_payload(
     fetched_at: Optional[float] = None,
     source: str = "network",
     cards_by_id: Optional[dict[str, dict[str, Any]]] = None,
+    packages_payload: Optional[dict[str, Any]] = None,
 ) -> ArenaStatsSnapshot:
     """Validate and index an HSReplay `api/v1/arena/card_stats/free/` JSON payload."""
     if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
@@ -692,6 +762,33 @@ def parse_hsreplay_arena_payload(
             else:
                 # Single non-elite companion repeated 3 times (e.g., 3x Fireball or 3x Eye of Chaos)
                 legendary_packages[pk] = (ordered[0].card_id, ordered[0].card_id, ordered[0].card_id)
+
+    # Authoritative HSReplay `api/v1/arena/card_packages/free/` overlay:
+    # supplies exact 1+3 companion lists (incl. exact duplicate counts) and measured whole-package win rates.
+    package_win_rates: dict[str, dict[str, float]] = {}
+    if isinstance(packages_payload, dict) and isinstance(packages_payload.get("data"), dict):
+        pkg_data = packages_payload["data"]
+        # Process ALL first, then class buckets so class-specific definitions refine ALL if present
+        ordered_pkg_buckets = ["ALL", *[c for c in ARENA_CLASSES if c in pkg_data]]
+        for bkey in ordered_pkg_buckets:
+            rows = pkg_data.get(bkey)
+            if not isinstance(rows, list):
+                continue
+            cls_wr_map = package_win_rates.setdefault(bkey, {})
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                pk = str(row.get("package_key_card_id") or "").strip()
+                if not pk:
+                    continue
+                raw_ids = row.get("package_card_ids")
+                if isinstance(raw_ids, list) and raw_ids:
+                    clean_ids = tuple(str(x).strip() for x in raw_ids if str(x).strip())
+                    if clean_ids:
+                        legendary_packages[pk] = clean_ids
+                pwr = _valid_rate(row.get("win_rate"))
+                if pwr is not None:
+                    cls_wr_map[pk] = pwr
 
     # Derive games-weighted class winrates and remove the pooled winning-run bias
     # (weighted by total games across all classes, matching HdtArenaHelper RecentreClassWinRates).
@@ -815,6 +912,7 @@ def parse_hsreplay_arena_payload(
         selected_params=sel_params,
         fetched_at=eff_fetched,
         source=source,
+        package_win_rates=package_win_rates,
     )
 
 
@@ -897,12 +995,18 @@ class HsReplayArenaStatsFeed:
         self,
         *,
         url: Optional[str] = None,
+        packages_url: Optional[str] = None,
         cache_path: Optional[Path] = None,
         ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS,
         fetcher: Optional[Callable[[str], bytes]] = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.url = str(url or os.environ.get("HS_ARENA_STATS_URL") or DEFAULT_HSREPLAY_ARENA_URL).strip()
+        explicit_pkg_url = packages_url or os.environ.get("HS_ARENA_PACKAGES_URL")
+        self.packages_url = str(explicit_pkg_url or DEFAULT_HSREPLAY_PACKAGES_URL).strip()
+        # Only auto-fetch the secondary packages endpoint when using the default live fetcher
+        # or when caller explicitly passed `packages_url` (keeps custom single-URL test fetchers isolated).
+        self._fetch_packages_enabled = bool(explicit_pkg_url) or (fetcher is None)
         default_cache = resolve_runtime_root() / "cache" / "hsreplay_arena_card_stats.json"
         self.cache_path = Path(cache_path).resolve() if cache_path is not None else default_cache
         self.ttl_seconds = max(60.0, float(ttl_seconds))
@@ -913,6 +1017,7 @@ class HsReplayArenaStatsFeed:
         self._snapshot: Optional[ArenaStatsSnapshot] = None
         self._disk_cache_sig: Optional[tuple[int, int]] = None
         self._disk_cached_snap: Optional[ArenaStatsSnapshot] = None
+        self._disk_cache_has_packages_meta: bool = True
         self.last_error: str = ""
 
     def _publish_snapshot(self, snap: ArenaStatsSnapshot, *, force_replace: bool = False) -> ArenaStatsSnapshot:
@@ -929,8 +1034,19 @@ class HsReplayArenaStatsFeed:
             self._snapshot = snap
             return snap
 
-    def load_from_payload(self, payload: dict[str, Any], *, source: str = "injected") -> ArenaStatsSnapshot:
-        snap = parse_hsreplay_arena_payload(payload, fetched_at=self._clock(), source=source)
+    def load_from_payload(
+        self,
+        payload: dict[str, Any],
+        *,
+        packages_payload: Optional[dict[str, Any]] = None,
+        source: str = "injected",
+    ) -> ArenaStatsSnapshot:
+        snap = parse_hsreplay_arena_payload(
+            payload,
+            fetched_at=self._clock(),
+            source=source,
+            packages_payload=packages_payload,
+        )
         if not snap.pool_card_ids or not snap.has_usable_stats:
             raise ValueError("Arena stats payload contained zero usable cards")
         with self._lock:
@@ -951,7 +1067,12 @@ class HsReplayArenaStatsFeed:
                 return self._snapshot
 
         cached_snap = self._try_read_disk_cache()
-        if cached_snap is not None and self.is_fresh(cached_snap):
+        needs_pkg_backfill = bool(
+            allow_network
+            and self._fetch_packages_enabled
+            and not self._disk_cache_has_packages_meta
+        )
+        if cached_snap is not None and self.is_fresh(cached_snap) and not needs_pkg_backfill:
             return self._publish_snapshot(cached_snap)
 
         if not allow_network:
@@ -963,7 +1084,7 @@ class HsReplayArenaStatsFeed:
         try:
             # Non-forced refresh coalesces concurrent cold-start callers behind `_refresh_lock`.
             # Disk was already checked right above; avoid redundant disk reads while holding `_refresh_lock`.
-            return self.refresh(force=False, _check_disk=False)
+            return self.refresh(force=needs_pkg_backfill, _check_disk=False)
         except Exception:
             if cached_snap is not None:
                 return self._publish_snapshot(cached_snap)
@@ -983,11 +1104,25 @@ class HsReplayArenaStatsFeed:
             try:
                 raw_bytes = self._fetcher(self.url)
                 decoded = json.loads(raw_bytes.decode("utf-8"))
+                packages_decoded: Optional[dict[str, Any]] = None
+                if self._fetch_packages_enabled and self.packages_url:
+                    try:
+                        pkg_bytes = self._fetcher(self.packages_url)
+                        pkg_obj = json.loads(pkg_bytes.decode("utf-8"))
+                        if isinstance(pkg_obj, dict) and isinstance(pkg_obj.get("data"), dict):
+                            packages_decoded = pkg_obj
+                    except Exception:
+                        packages_decoded = None
                 fetched_at = self._clock()
-                snap = parse_hsreplay_arena_payload(decoded, fetched_at=fetched_at, source="network")
+                snap = parse_hsreplay_arena_payload(
+                    decoded,
+                    fetched_at=fetched_at,
+                    source="network",
+                    packages_payload=packages_decoded,
+                )
                 if not snap.pool_card_ids or not snap.has_usable_stats:
                     raise ValueError("Arena stats payload contained zero usable cards")
-                self._write_disk_cache(decoded, fetched_at)
+                self._write_disk_cache(decoded, fetched_at, packages_payload=packages_decoded)
                 with self._lock:
                     self._snapshot = snap
                     self.last_error = ""
@@ -1026,35 +1161,55 @@ class HsReplayArenaStatsFeed:
                     ts = min(mtime_ts, max(1.0, now - self.ttl_seconds - 1.0))
                 fetched_at = ts
                 payload = wrapper["payload"]
+                packages_payload = wrapper.get("packages_payload") if isinstance(wrapper.get("packages_payload"), dict) else None
+                has_pkg_meta = ("packages_fetched" in wrapper) or (packages_payload is not None)
             elif isinstance(wrapper, dict) and isinstance(wrapper.get("data"), dict):
                 fetched_at = mtime_ts if (math.isfinite(mtime_ts) and 0.0 < mtime_ts <= MAX_VALID_EPOCH) else 1.0
                 payload = wrapper
+                packages_payload = None
+                has_pkg_meta = False
             else:
                 return None
-            snap = parse_hsreplay_arena_payload(payload, fetched_at=fetched_at, source="cache")
+            snap = parse_hsreplay_arena_payload(
+                payload,
+                fetched_at=fetched_at,
+                source="cache",
+                packages_payload=packages_payload,
+            )
             if not snap.pool_card_ids or not snap.has_usable_stats:
                 return None
             with self._lock:
                 self._disk_cache_sig = sig
                 self._disk_cached_snap = snap
+                self._disk_cache_has_packages_meta = has_pkg_meta
             return snap
         except Exception:
             return None
 
-    def _write_disk_cache(self, payload: dict[str, Any], fetched_at: float) -> None:
+    def _write_disk_cache(
+        self,
+        payload: dict[str, Any],
+        fetched_at: float,
+        *,
+        packages_payload: Optional[dict[str, Any]] = None,
+    ) -> None:
         tmp = self.cache_path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp")
         try:
             self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            envelope = {
+            envelope: dict[str, Any] = {
                 "fetched_at": fetched_at,
                 "url": self.url,
                 "payload": payload,
+                "packages_fetched": bool(packages_payload is not None),
             }
+            if packages_payload is not None:
+                envelope["packages_payload"] = packages_payload
             tmp.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self.cache_path)
             with self._lock:
                 self._disk_cache_sig = None
                 self._disk_cached_snap = None
+                self._disk_cache_has_packages_meta = True
         except OSError:
             try:
                 tmp.unlink(missing_ok=True)

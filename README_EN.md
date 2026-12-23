@@ -44,7 +44,7 @@ Key evaluation and engineering topics covered in this workspace:
 - **Same-Seed Mirrored Paired Evaluation & End-to-End Verification**: Eliminates draw-order variance offline by running baseline and candidate models across identical seeds with swapped first/second player turns (40–500 simulated games), reporting net win-rate delta (`pp`), McNemar significance `p`-values, going-first/second splits, and learning curves; complements offline benchmarks with a read-only overlay and real-environment evaluation harness to inspect checkpoint quality (`.pt` / `.pt2`), surface edge-case flaws, and record diagnostic trajectories.
 - **Training Data Collection & Reference Baseline (Optional Box DOM Adapter)**: Optionally connects to the NetEase Box DOM channel on Windows to **collect reference policy trajectories as offline training data (imitation learning / behavior cloning)** and provide a side-by-side comparison baseline against trained checkpoints.
 - **Model Engineering & Zero-Source Portable Graphs (`.pt2`)**: Includes a PyTorch 2 `torch.export` packaging and numerical parity verifier (`scripts/export_portable_model.py`) for exporting modified Python neural networks as standalone `.pt2` inference graphs, alongside isolated management for experimental community `HearthPilot` branches (`.zip` or Git) without overwriting the built-in baseline.
-- **Arena Experiment Workbench (Statistical Draft Scoring & Evaluation Overlay)**: Inspired by [`HdtArenaHelper`](https://github.com/dokson/HdtArenaHelper), implements an Arena draft scoring engine backed by public HSReplay statistics with **Bayesian win-rate shrinkage, L2 ridge-regression calibration (`fit_ridge.py`), mana-curve adjustments, tribe/mechanic synergy bonuses, and legendary package (1+3) evaluation**; provides a pixel-aligned cross-platform read-only draft evaluation overlay with live `Arena.log` deck/curve synchronization, plus an optional Windows external-adapter data-collection comparison mode with strict ticket/gold safety gates (Runestones strictly prohibited).
+- **Arena Experiment Workbench (Multi-Source Weighted Draft Scorer & Evaluation Overlay)**: Inspired by [`Firestone`](https://github.com/Zero-to-Heroes/firestone), [`HdtArenaHelper`](https://github.com/dokson/HdtArenaHelper), and [`Arena-Tracker`](https://github.com/supertriodo/Arena-Tracker), supports four selectable draft sources — defaulting to **Multi-Source Fusion (Firestone + HSReplay ONLY, strictly excluding NetEase Box)** with independent per-source Leave-One-Out empirical-Bayes shrinkage, robust MAD logistic normalization, 23-feature L2 ridge backstop, Firestone `outside_bucket` debiasing & 6+ win pick-rate tie-breaking, HSReplay measured 1+3 package win rates, class-aware mana curves, bidirectional synergies, and class-availability-damped dead-card penalties; provides a pixel-aligned low-latency evaluation overlay showing both weighted and per-source scores, multi-source divergence audit logs, and optional Windows NetEase Box DOM combat handoff with strict ticket/gold safety gates (Runestones strictly prohibited; see [Arena Multi-Source Draft Algorithm Guide (Chinese)](docs/ARENA_DRAFT_ALGORITHM.md)).
 - **MIT Open Policy Evaluation Protocol (`hpc-protocol`)**: Enables ML and algorithm learners to test pure-Python heuristic search, MCTS, RL services, or LLM HTTP endpoints without PyTorch or `.NET` boilerplate via [`packages/hpc-strategy-template`](packages/hpc-strategy-template) and run unified offline/client head-to-head benchmarks with `eval_sim.py`.
 - **Cross-Platform Desktop Engineering & Portless IPC**: Demonstrates Electron 34 + React 18 + Ant Design 5 communicating with an embedded Python 3.12 / `.NET 10` backend purely over stdio NDJSON JSON-RPC (zero local network ports), paired with renderer crash diagnostics (`render-guard.cjs`) and atomic concurrent SQLite configuration storage.
 - **Read-Only Log State Machine & Offline Replay (Ported from `hslegend-arriver`)**: Refactors community-originated `Power.log` / `Decks.log` incremental state tracking and read-only HUD visualization for offline replay verification (`scripts/replay_pilot.py`) and study of complex game-log events (Discover, Choose One, `RESET_GAME` timeline reconstruction).
@@ -125,13 +125,22 @@ Open the **Model Training** view in the desktop workbench (on macOS, select **Tr
 
 👉 **[Custom Models & Experimental HearthPilot Engines Guide (Chinese)](docs/CUSTOM_MODELS.md)**
 
-### 4. Arena Experiment Workbench (Statistical Draft Scorer & Read-Only Overlay)
+### 4. Arena Experiment Workbench (Multi-Source Weighted Draft Scorer & Overlay)
 
 Open **AI Evaluation Workbench → Arena** to explore Arena draft scoring models and cross-platform overlay geometry:
 
+<<<<<<< HEAD
 - **Public-Stats Draft Scorer (`hpc_strategies.arena`)**: Fetches live HSReplay public Arena stats (with 24h local caching) and combines Bayesian win-rate shrinkage, L2 ridge-regression calibration (`fit_ridge.py`), mana-curve fit, synergy deltas, and legendary package (1+3) averages, falling back cleanly to local `cards.json` heuristics offline.
 - **Cross-Platform Read-Only Draft Overlay**: Parses `Arena.log` incrementally to display live drafted cards and mana curves, rendering pixel-aligned candidate plaques across Hero Pick, Legendary Package Pick, and Card Pick screens without touching the mouse (macOS & Windows).
 - **Windows External Adapter Data Collection & Baseline Comparison**: Optionally pairs with the Windows external adapter (NetEase Box DOM) to collect reference decision data for offline training and compare draft-to-match policies under identical conditions, guarded by opt-in Tavern Ticket / Gold safety gates (never touches Runestones).
+=======
+- **Multi-Source Weighted Draft Scorer (`hpc_strategies.arena`)**: Switch between **Multi-Source Fusion (default: Firestone + HSReplay only, strictly excluding NetEase Box)**, **Firestone**, **HSReplay**, and **NetEase Box (Windows only)**. Combines per-source Leave-One-Out Bayesian shrinkage, MAD logistic standardization, 23-feature ridge calibration (`fit_ridge.py`), Firestone `outside_bucket` debiasing, HSReplay 1+3 package win rates, class-aware curves, bidirectional synergies, and dead-card penalties. Full formulas, ablation benchmarks, and audit log schema:
+
+👉 **[Arena Multi-Source Draft Algorithm Guide (Chinese)](docs/ARENA_DRAFT_ALGORITHM.md)**
+
+- **Low-Latency Draft Overlay & Divergence Audit Logs**: Syncs live drafted cards and mana curves via `Arena.log`, renders pixel-aligned candidate plaques showing weighted totals + per-source scores, and records every pick's Firestone / HSReplay / NetEase Box comparison to `logs/arena_draft_*.jsonl`.
+- **Windows External Adapter Handoff**: Decouples draft source from combat automation on Windows (allowing Multi-Source Fusion drafting + NetEase Box DOM combat), guarded by opt-in Tavern Ticket / Gold safety gates (never touches Runestones).
+>>>>>>> 6dff46d (feat(arena,operator,ui): add Firestone+HSReplay multi-source Arena fusion, low-latency overlay, audit logs, and resilience fixes)
 
 ### 5. Implementing a Custom Research Policy (MIT Open SDK)
 
@@ -183,7 +192,7 @@ HearthPilot-Client/
 ├── LICENSE                            # AGPL-3.0 repository license
 ├── pyproject.toml / uv.lock           # uv Workspace (Python 3.12) dependency lock
 ├── assets/                            # Logo & system architecture diagrams
-├── docs/                              # Technical guides (CUSTOM_MODELS.md)
+├── docs/                              # Technical guides (CUSTOM_MODELS.md / ARENA_DRAFT_ALGORITHM.md)
 ├── patches/HearthPilot/               # Ordered *.patch queue for the HearthPilot submodule
 │
 ├── desktop/                           # Electron workbench & portless backend modules

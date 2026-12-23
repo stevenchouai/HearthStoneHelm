@@ -576,6 +576,7 @@ def test_start_rejects_stale_ticket_authorization(monkeypatch):
 
 def test_expired_stats_refresh_outside_input_worker(tmp_path, monkeypatch):
     from time import time
+    from hpc_strategies.arena.firestone_feed import FirestoneArenaStatsFeed
 
     payload = {"data": {"ALL": [{"card_id": "CS2_029", "win_rate": 50, "num_games": 10}]}}
     now = time()
@@ -585,7 +586,21 @@ def test_expired_stats_refresh_outside_input_worker(tmp_path, monkeypatch):
     )
     feed.load_from_payload(payload)
     now += feed.ttl_seconds + 1
+    fs_feed = FirestoneArenaStatsFeed(
+        cache_dir=tmp_path / "fs_cache",
+        clock=lambda: now,
+        fetcher=lambda _: (_ for _ in ()).throw(OSError("offline")),
+    )
+    fs_feed.load_from_payloads(
+        arena_mode="normal",
+        period="last-patch",
+        classes_payload={"stats": [{"playerClass": "mage", "totalGames": 1000, "totalsWins": 500}]},
+        cards_by_class={"MAGE": {"stats": [{"cardId": "CS2_029", "stats": {"drawn": 100, "drawnThenWin": 55, "decksWithCard": 120, "decksWithCardThenWin": 66}}]}},
+        draft_by_class={},
+        source="cache",
+    )
     monkeypatch.setattr(arena, "default_arena_stats_feed", lambda: feed)
+    monkeypatch.setattr(arena, "default_firestone_arena_feed", lambda: fs_feed)
     monkeypatch.setattr(arena, "_STATS_WARMING", False)
     workers = []
     monkeypatch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))

@@ -80,6 +80,30 @@ START_BOX_DEFAULT = (1325, 865, 1475, 935)
 # 匹配分阈值：实测真值 1.0000，反例界面 0.3105 / 0.1625，最强同屏反例（隔壁
 # 「酒馆战棋」）0.461 —— 0.80 落在 2.6 倍余量处，两边都留足。
 NCC_MIN = 0.80
+# 「开始」按钮模板(150×70)包含背后实时旋转的蓝青色漩涡与高光圈，不同分辨率、
+# 窗口化缩放、抗锯齿与动画相位下，真实亮蓝按钮实测分数会在 0.75~1.00 之间波动
+# （2K/1080p 台式机实机曾出现 0.7963~0.7979 刚好卡在 0.80 刀尖上被误拦）；
+# 而非选牌反例界面仅 0.16~0.31。因此对 start 单独放宽基准阈值，并配合色度辉光
+# 校验区分「已选卡组（亮蓝/彩色发光）」与「未选卡组（暗灰禁用）」。
+START_NCC_MIN = 0.72
+START_SMALL_WINDOW_NCC_MIN = 0.68
+# 按钮发光色度兜底阈值：已确认停在选套牌界面且「开始」区域同时具备中上模板分与
+# 明显彩色辉光（非灰化、非匹配轮盘压暗）时直接放行。
+START_GLOW_RESCUE_NCC_MIN = 0.65
+START_GLOW_MIN_LUMA = 68.0
+START_GLOW_RESCUE_VIVID_RATIO = 0.18
+# 灰化禁用判定（仅在整帧为真实彩色画面时启用）：未选卡组时「开始」按钮整体去饱和
+# 变灰，色度极低。
+START_GREYED_MAX_VIVID_RATIO = 0.06
+START_GREYED_MAX_MEAN_CHROMA = 14.0
+FRAME_COLOR_MIN_MEAN_CHROMA = 4.0
+
+
+def ncc_threshold(kind: str, *, small_window: bool = False) -> float:
+    """返回指定模板类型的 NCC 判定阈值（与校准预览 UI 共用）。"""
+    if kind == "start":
+        return START_SMALL_WINDOW_NCC_MIN if small_window else START_NCC_MIN
+    return 0.72 if small_window else NCC_MIN
 # 框内局部搜索半径：吸收"框拖得不太准"与亚像素抖动。
 # 实测：±40 能容下用户已校准框与默认框之间 23px 的差值（1.0000），
 # 同时刚好把同屏隔壁的「酒馆战棋」（下方 77px）挡在窗口外。
@@ -484,14 +508,15 @@ def _visible(gray, box, kind: str, source_size: Optional[tuple[int, int]] = None
         return evidence
     patch = gray[y0:y1, x0:x1]
     score, offset = match_score(patch, template, radius)
-    threshold = NCC_MIN
-    if score < NCC_MIN and source_size is not None:
+    base_threshold = ncc_threshold(kind, small_window=False)
+    threshold = base_threshold
+    if score < base_threshold and source_size is not None:
         scaled_tmpl = _scaled_template_for_small_window(template, source_size)
         if scaled_tmpl is not None:
             scaled_score, scaled_offset = match_score(patch, scaled_tmpl, radius)
             if scaled_score > score:
                 score, offset = scaled_score, scaled_offset
-                threshold = 0.72
+                threshold = ncc_threshold(kind, small_window=True)
     evidence["score"] = round(float(score), 4)
     if score >= 0:
         evidence["point"] = [
@@ -502,6 +527,100 @@ def _visible(gray, box, kind: str, source_size: Optional[tuple[int, int]] = None
     if not evidence["visible"] and score >= threshold / 2:
         evidence["reason"] = "low_score"
     return evidence
+
+
+def start_button_glow_metrics(frame_bgr, start_info=None, config=None) -> dict:
+    """分析「开始」按钮区域的亮度与彩色辉光特征，区分亮蓝可点与暗灰禁用状态。"""
+    empty = {
+        "mean_luma": 0.0,
+        "mean_chroma": 0.0,
+        "vivid_ratio": 0.0,
+        "frame_has_color": False,
+        "greyed_out": False,
+    }
+    if frame_bgr is None:
+        return empty
+    import numpy as np
+
+    ref = to_reference(frame_bgr)
+    if ref is None or ref.ndim != 3 or ref.shape[2] < 3:
+        return empty
+    h, w = ref.shape[:2]
+    box = start_box(config)
+    bw = max(20, int(box[2]) - int(box[0]))
+    bh = max(20, int(box[3]) - int(box[1]))
+    pt = (start_info or {}).get("point") if isinstance(start_info, dict) else None
+    if isinstance(pt, (list, tuple)) and len(pt) == 2:
+        cx, cy = int(pt[0]), int(pt[1])
+        x0 = max(0, cx - bw // 2)
+        y0 = max(0, cy - bh // 2)
+        x1 = min(w, x0 + bw)
+        y1 = min(h, y0 + bh)
+    else:
+        x0 = max(0, int(box[0]))
+        y0 = max(0, int(box[1]))
+        x1 = min(w, int(box[2]))
+        y1 = min(h, int(box[3]))
+    roi = ref[y0:y1, x0:x1, :3]
+    if roi.size == 0:
+        return empty
+    roi_i = roi.astype(np.int16, copy=False)
+    max_c = roi_i.max(axis=2)
+    min_c = roi_i.min(axis=2)
+    chroma = max_c - min_c
+    mean_luma = float(roi_i.mean())
+    mean_chroma = float(chroma.mean())
+    vivid_ratio = float(np.mean((chroma >= 28) & (max_c >= 75)))
+
+    # 用下采样整帧判断画面是否为真实彩色帧（避免把纯灰度离线测试图误判为灰化按钮）
+    sample = ref[::8, ::8, :3].astype(np.int16, copy=False)
+    frame_mean_chroma = float((sample.max(axis=2) - sample.min(axis=2)).mean()) if sample.size else 0.0
+    frame_has_color = bool(frame_mean_chroma >= FRAME_COLOR_MIN_MEAN_CHROMA)
+    greyed_out = bool(
+        frame_has_color
+        and vivid_ratio < START_GREYED_MAX_VIVID_RATIO
+        and mean_chroma < START_GREYED_MAX_MEAN_CHROMA
+    )
+    return {
+        "mean_luma": round(mean_luma, 1),
+        "mean_chroma": round(mean_chroma, 1),
+        "vivid_ratio": round(vivid_ratio, 3),
+        "frame_has_color": frame_has_color,
+        "greyed_out": greyed_out,
+    }
+
+
+def start_button_clickable(frame_bgr, ui: Optional[dict], config=None) -> tuple[bool, dict]:
+    """综合模板分与彩色发光特征，判定选套牌界面右下角「开始」按钮是否真实可点。
+
+    - 若模板分达标（`start.visible` 为真）且在真实彩色截图中未被去饱和灰化 → 可点；
+    - 若因极端分辨率/旋转漩涡动画相位导致模板分略低于阈值（>= 0.65），但按钮区域
+      亮度与彩色辉光充足（非暗灰、非匹配轮盘压暗） → 仍判定可点；
+    - 未选卡组导致按钮发灰（或模板分极低） → 拦截等待，绝不盲点。
+    """
+    start_info = (ui or {}).get("start") or {}
+    score = float(start_info.get("score", -1.0) or -1.0)
+    visible = bool(start_info.get("visible"))
+    metrics = start_button_glow_metrics(frame_bgr, start_info=start_info, config=config)
+    diag = dict(metrics)
+    diag["score"] = round(score, 4)
+    if (ui or {}).get("source_size"):
+        diag["source_size"] = list(ui["source_size"])
+    if visible:
+        if metrics["greyed_out"]:
+            diag["reason"] = "greyed_out"
+            return (False, diag)
+        diag["reason"] = "template_ok"
+        return (True, diag)
+    if (
+        score >= START_GLOW_RESCUE_NCC_MIN
+        and metrics["vivid_ratio"] >= START_GLOW_RESCUE_VIVID_RATIO
+        and metrics["mean_luma"] >= START_GLOW_MIN_LUMA
+    ):
+        diag["reason"] = "glow_rescue"
+        return (True, diag)
+    diag["reason"] = "greyed_out" if metrics["greyed_out"] else "low_score"
+    return (False, diag)
 
 
 def plate_pixels(frame_bgr, config=None) -> list:

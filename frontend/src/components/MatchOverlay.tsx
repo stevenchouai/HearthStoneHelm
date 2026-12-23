@@ -227,6 +227,22 @@ function formatGames(games: number | undefined, isCardSampleSum = false): string
   return `${n}${unit}`;
 }
 
+function formatSourcePillValue(
+  src: { score: number; win_rate?: number | null; metric?: string },
+): string {
+  if (src.metric === 'pick_rate') {
+    return `${src.score.toFixed(1)}%`;
+  }
+  return src.score.toFixed(1);
+}
+
+function sourceToneClass(key: string): string {
+  if (key === 'firestone') return 'src-firestone';
+  if (key === 'hsreplay') return 'src-hsreplay';
+  if (key === 'hsbox') return 'src-hsbox';
+  return 'src-other';
+}
+
 function HudManaCurve({ curve, total }: { curve: Record<string, number>; total: number }) {
   const counts = MANA_CURVE_BINS.map((bin) => Number(curve?.[bin] || 0));
   const maxVal = Math.max(4, ...counts);
@@ -355,18 +371,19 @@ function ArenaDraftPanel({ data }: { data: Extract<OverlayData, { kind: 'arena' 
                 ? standbyHint || undefined
                 : recommended && (
                     <>
-                      <span>综合</span>
+                      <span>加权总分</span>
                       {`${recommended.final_score.toFixed(1)} 分`}
-                      {typeof recommended.base_score === 'number' && !isHeroPhase
-                        ? `（基准 ${recommended.base_score.toFixed(1)}`
+                      {Array.isArray(recommended.source_scores) && recommended.source_scores.length > 0
+                        ? `（${recommended.source_scores
+                            .map((s) => `${s.short_label} ${formatSourcePillValue(s)}`)
+                            .join(' / ')}）`
                         : ''}
-                      {!isHeroPhase && !isLegendaryPhase
+                      {!isHeroPhase && !isLegendaryPhase && Math.abs(Number(recommended.curve_delta || 0)) >= 0.05
                         ? ` · 曲线 ${formatDelta(recommended.curve_delta)}`
                         : ''}
                       {recommended.synergy_delta && Math.abs(recommended.synergy_delta) >= 0.05
                         ? ` · ${isLegendaryPhase ? '组合' : '协同'} ${formatDelta(recommended.synergy_delta)}`
                         : ''}
-                      {typeof recommended.base_score === 'number' && !isHeroPhase ? '）' : ''}
                       {runnerUp ? ` · 次选 ${runnerUp.name_zh} (${runnerUp.final_score.toFixed(1)})` : ''}
                     </>
                   )
@@ -404,6 +421,7 @@ function ArenaDraftPanel({ data }: { data: Extract<OverlayData, { kind: 'arena' 
               const synDelta = Number(card.synergy_delta || 0);
               const fitNotes = Array.isArray(card.fit_notes) ? card.fit_notes.filter(Boolean) : [];
               const pkgCards = Array.isArray(card.package_cards) ? card.package_cards : [];
+              const sourceScores = Array.isArray(card.source_scores) ? card.source_scores : [];
               const pkgTitle = isLegendaryPhase && pkgCards.length > 0
                 ? `${card.name_zh} +${pkgCards.length}`
                 : card.name_zh;
@@ -438,6 +456,25 @@ function ArenaDraftPanel({ data }: { data: Extract<OverlayData, { kind: 'arena' 
                           : `${card.base_winrate.toFixed(1)}%`}
                       </span>
                     </div>
+                    {sourceScores.length > 0 && (
+                      <div className="arena-plaque-sources" aria-label="各数据源评分">
+                        {sourceScores.map((src) => (
+                          <span
+                            key={src.key}
+                            className={`plaque-source-pill ${sourceToneClass(src.key)}`}
+                            data-active={src.active === false ? 'false' : 'true'}
+                            title={
+                              `${src.label} ${formatSourcePillValue(src)}` +
+                              (src.win_rate != null ? `（胜率 ${src.win_rate.toFixed(1)}%）` : '') +
+                              (src.active === false ? ' · 仅作参考，未计入加权' : src.weight ? ` · 权重 ${Math.round(src.weight * 100)}%` : '')
+                            }
+                          >
+                            <span className="plaque-source-tag">{src.short_label}</span>
+                            <b>{formatSourcePillValue(src)}</b>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {isHeroPhase ? (
                       <div className="arena-plaque-deltas">
                         {card.class_rank ? (
@@ -449,7 +486,9 @@ function ArenaDraftPanel({ data }: { data: Extract<OverlayData, { kind: 'arena' 
                       </div>
                     ) : (
                       <div className="arena-plaque-deltas">
-                        <span className="plaque-chip tone-flat">基准 {baseScore.toFixed(1)}</span>
+                        {sourceScores.length === 0 && (
+                          <span className="plaque-chip tone-flat">基准 {baseScore.toFixed(1)}</span>
+                        )}
                         {!isLegendaryPhase && (
                           <span className={`plaque-chip tone-${deltaTone(curveDelta)}`}>
                             曲线 {formatDelta(curveDelta)}

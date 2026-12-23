@@ -344,12 +344,15 @@ function arenaEventRows(arenaLogs: LogEntry[], standby: boolean, automatic: bool
     if (!line || line.includes('[执行][竞技场]') || line.includes('[操作确认][竞技场]')) continue;
     let text = '';
     const statsMatch = line.match(/公开竞技场胜率库已就绪[：:]\s*(\d+)\s*张当期卡牌、(\d+)\s*组传说组合包/);
+    const multiStatsMatch = line.match(/多源公开数据已就绪[：:]\s*([^\r\n]+)/);
     const recMatch = line.match(
       /\[(?:策略推荐\]\[竞技场|竞技场建议)\]\s*(\S+)\s*第\s*(\d+)\s*抓.*→\s*推荐「([^」]+)」/,
     );
     const matchEnd = line.match(/\[竞技场\]\s*(?:第\s*\d+\s*局)?对局结束（([^）]+)）/);
     if (statsMatch) {
       text = `胜率库就绪（${statsMatch[1]}卡/${statsMatch[2]}包）`;
+    } else if (multiStatsMatch) {
+      text = `胜率库就绪（${multiStatsMatch[1].replace(/[。.]$/, '')}）`;
     } else if (/已自动降级为本地/.test(line)) {
       text = '已切换离线启发式评分';
     } else if (/等待手动入场/.test(line)) {
@@ -513,7 +516,7 @@ export function overlayView(status: StatusSnapshot | null, logs: LogEntry[]) {
       automatic,
       stopAfterGame: Boolean(arena.stop_after_game),
       deck,
-      dockRight: arena.draft_source === 'hsbox',
+      dockRight: arena.draft_source === 'hsbox' || Boolean(arena.auto_battle),
       window: draft.window,
       active,
       entryRequired,

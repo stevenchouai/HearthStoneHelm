@@ -20,7 +20,9 @@ import {
 import {
   ArrowsClockwise,
   Brain,
+  Check,
   CheckCircle,
+  Circle,
   Copy,
   Crosshair,
   Crown,
@@ -970,11 +972,27 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
     </div>
   );
 
+  const ladderSummaryText = useMemo(() => {
+    const modeLabel = boxSelected
+      ? boxOcrSelected
+        ? '盒子 OCR'
+        : '盒子 DOM'
+      : sdkSelected
+        ? `SDK · ${currentDeckCleanName}`
+        : `HearthPilot · ${currentDeckCleanName}`;
+    const rhythmLabel = status?.human_like?.enabled ? '平滑节拍' : '标准直驱';
+    const concedeLabel = status?.concede?.enabled
+      ? `早停 <${status.concede.threshold}%`
+      : '早停关';
+    return `${modeLabel} → ${rhythmLabel} → ${concedeLabel}`;
+  }, [boxSelected, boxOcrSelected, sdkSelected, currentDeckCleanName, status?.human_like?.enabled, status?.concede?.enabled, status?.concede?.threshold]);
+
   return (
     <div className="hs-deck-root">
       {/* Compact Unified Cockpit Top Bar */}
       <div className="hs-deck-header">
         <Segmented
+          className="hs-mode-segmented"
           size="middle"
           value={cockpitMode}
           onChange={(v) => handleSelectCockpitMode(v as 'ladder' | 'arena')}
@@ -1194,6 +1212,15 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
                     {startNameHint} →
                   </Button>
                 )}
+
+                {!advising && (
+                  <Tooltip title={`当前生效：${ladderSummaryText}`}>
+                    <div className="hs-deck-summary-bar" style={{ marginTop: 8 }}>
+                      <span className="hs-deck-summary-label">当前生效：</span>
+                      <span className="hs-deck-summary-text">{ladderSummaryText}</span>
+                    </div>
+                  </Tooltip>
+                )}
               </div>
 
               {advising ? (
@@ -1298,452 +1325,570 @@ export const RunCockpit: React.FC<RunCockpitProps> = ({
             </div>
 
             <div className="hs-bezel hs-deck-config-card">
-              <div className="hs-bezel-inner">
+              <div className="hs-bezel-inner" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                 <div
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 8,
-                    marginBottom: 10,
                     flexWrap: 'wrap',
                   }}
                 >
                   <div className="hs-eyebrow" style={{ marginBottom: 0 }}>
                     <Brain size={14} weight="bold" style={{ color: 'var(--hs-accent)' }} />
-                    <span>决策模式</span>
+                    <span>天梯策略与引擎配置</span>
                   </div>
-                  <Select
-                    aria-label="决策模式"
-                    size="middle"
-                    value={decisionMode}
-                    disabled={isRunning || advising || Boolean(busyAction)}
-                    style={{ width: 176 }}
-                    options={[
-                      { value: 'box_dom', label: '盒子 DOM', disabled: isMac },
-                      { value: 'box_ocr', label: '盒子 OCR', disabled: isMac },
-                      { value: 'hearthpilot', label: 'HearthPilot' },
-                      ...(sdkStrategyOptions.length > 0 || decisionMode === 'sdk'
-                        ? [{ value: 'sdk', label: '外部策略 (SDK)' }]
-                        : []),
-                    ]}
-                    onChange={(value) =>
-                      void handleSelectDecisionMode(
-                        value as 'box_ocr' | 'box_dom' | 'hearthpilot' | 'sdk'
-                      )
-                    }
-                  />
+                  <Tag bordered={false} color="processing" style={{ margin: 0, fontSize: 11 }}>
+                    {isMac ? 'macOS · HearthPilot' : 'Win · 盒子 / HearthPilot'}
+                  </Tag>
                 </div>
 
-                {sdkSelected ? (
-                  <div
-                    style={{
-                      padding: '11px 12px',
-                      borderRadius: 11,
-                      background: 'var(--hs-card-elevated)',
-                      border: '1px solid var(--hs-shell-ring)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 9,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <Space size={6}>
-                        <Text strong style={{ fontSize: 12.5 }}>当前外部策略</Text>
-                        <Tag bordered={false} color="processing" style={{ margin: 0, fontSize: 11 }}>
-                          子进程 / HTTP
-                        </Tag>
-                      </Space>
-                      <Button
-                        size="small"
-                        icon={<PlugsConnected size={13} weight="bold" />}
-                        onClick={() => setExtModalOpen(true)}
-                      >
-                        管理插件
-                      </Button>
-                    </div>
-                    {sdkStrategyOptions.length > 0 ? (
-                      <Select
-                        style={{ width: '100%' }}
-                        disabled={isRunning || advising}
-                        value={selectedSdkKey || undefined}
-                        placeholder="选择已挂载的外部策略"
-                        options={sdkStrategyOptions.map((o) => ({ value: o.key, label: o.label }))}
-                        onChange={(k) => void handleSelectDeck(k)}
-                      />
-                    ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          尚未挂载外部策略插件，可导入或切回 HearthPilot。
-                        </Text>
-                        <Button size="small" onClick={() => setExtModalOpen(true)}>
-                          去挂载
-                        </Button>
-                      </div>
-                    )}
+                {/* 1. 决策模式（对齐方案 A+C 高亮单选卡片） */}
+                <div>
+                  <div className="hs-config-step-label">
+                    <span>1. 决策引擎模式</span>
                   </div>
-                ) : boxSelected ? (
-                  <div
-                    style={{
-                      padding: '11px 12px',
-                      borderRadius: 11,
-                      background: 'var(--hs-card-elevated)',
-                      border: '1px solid var(--hs-shell-ring)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 9,
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
-                        gap: 6,
+                  <div className="hs-radio-card-grid" role="radiogroup" aria-label="决策模式">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={boxSelected}
+                      disabled={isMac || isRunning || advising || Boolean(busyAction)}
+                      className={`hs-radio-card${boxSelected ? ' is-selected' : ''}`}
+                      onClick={() => {
+                        if (!boxSelected) {
+                          void handleSelectDecisionMode(
+                            status?.box_dom?.enabled === false ? 'box_ocr' : 'box_dom'
+                          );
+                        }
                       }}
                     >
-                      <Space size={5} wrap>
-                        <Tag
-                          bordered={false}
-                          color={status?.box_status?.running ? 'success' : 'warning'}
-                          style={{ margin: 0, fontSize: 11.5 }}
-                        >
-                          {status?.box_status?.running ? '炉石盒子已运行' : '炉石盒子未启动'}
-                        </Tag>
-                        {decisionMode === 'box_dom' && (
-                          <Tag
-                            bordered={false}
-                            color={status?.box_status?.cdp_ready ? 'success' : 'processing'}
-                            style={{ margin: 0, fontSize: 11.5 }}
-                          >
-                            {status?.box_status?.cdp_ready ? 'DOM 通道已就绪' : 'DOM 通道未监听'}
-                          </Tag>
-                        )}
-                      </Space>
-                      <Text type="secondary" style={{ fontSize: 11.5 }}>
-                        {boxOcrSelected
-                          ? '纯 OCR 面板识别'
-                          : status.box_dom?.ocr_fallback === false
-                            ? 'DOM 直读'
-                            : 'DOM + OCR 回退'}
-                      </Text>
-                    </div>
+                      <div className="hs-radio-card-top">
+                        <span className="hs-radio-card-title">网易炉石盒子</span>
+                        <span className="hs-radio-card-check">
+                          {boxSelected ? (
+                            <CheckCircle size={16} weight="fill" />
+                          ) : (
+                            <Circle size={16} />
+                          )}
+                        </span>
+                      </div>
+                      <span className="hs-radio-card-sub">
+                        {isMac
+                          ? '仅支持 Windows'
+                          : boxOcrSelected
+                            ? 'OCR 面板识别出牌'
+                            : 'DOM 直读盒子推荐'}
+                      </span>
+                    </button>
 
-                    <Space wrap size={7}>
-                      <Button
-                        size="small"
-                        type="primary"
-                        icon={<Play size={13} weight="fill" />}
-                        loading={busyAction === 'launch_box'}
-                        disabled={!connected || isRunning || advising || Boolean(busyAction)}
-                        onClick={() => void handleLaunchBox()}
-                      >
-                        启动盒子
-                      </Button>
-                      <Space size={3} align="center">
-                        <Popconfirm
-                          title="完全退出炉石盒子？"
-                          description="会结束炉石盒子并清理属于该安装的残留进程。"
-                          okText="退出盒子"
-                          cancelText="取消"
-                          okButtonProps={{ danger: true }}
-                          onConfirm={handleQuitBox}
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={!boxSelected && !sdkSelected}
+                      disabled={isRunning || advising || Boolean(busyAction)}
+                      className={`hs-radio-card${!boxSelected && !sdkSelected ? ' is-selected' : ''}`}
+                      onClick={() => {
+                        if (boxSelected || sdkSelected) {
+                          void handleSelectDecisionMode('hearthpilot');
+                        }
+                      }}
+                    >
+                      <div className="hs-radio-card-top">
+                        <span className="hs-radio-card-title">HearthPilot</span>
+                        <span className="hs-radio-card-check">
+                          {!boxSelected && !sdkSelected ? (
+                            <CheckCircle size={16} weight="fill" />
+                          ) : (
+                            <Circle size={16} />
+                          )}
+                        </span>
+                      </div>
+                      <span className="hs-radio-card-sub">
+                        内置 {strategyOptions.length || 52} 套模型 · 支持只读
+                      </span>
+                    </button>
+                  </div>
+
+                  {(sdkStrategyOptions.length > 0 || decisionMode === 'sdk') && (
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={sdkSelected}
+                      disabled={isRunning || advising || Boolean(busyAction)}
+                      className={`hs-radio-card${sdkSelected ? ' is-selected' : ''}`}
+                      style={{ marginTop: 8 }}
+                      onClick={() => {
+                        if (!sdkSelected) {
+                          void handleSelectDecisionMode('sdk');
+                        }
+                      }}
+                    >
+                      <div className="hs-radio-card-top">
+                        <span className="hs-radio-card-title">外部策略 (SDK)</span>
+                        <span className="hs-radio-card-check">
+                          {sdkSelected ? (
+                            <CheckCircle size={16} weight="fill" />
+                          ) : (
+                            <Circle size={16} />
+                          )}
+                        </span>
+                      </div>
+                      <span className="hs-radio-card-sub">
+                        已挂载 {sdkStrategyOptions.length} 套自定义子进程 / HTTP 策略插件
+                      </span>
+                    </button>
+                  )}
+
+                  {sdkSelected ? (
+                    <div className="hs-radio-subpanel">
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <Space size={6}>
+                          <Text strong style={{ fontSize: 12.5 }}>当前外部策略</Text>
+                          <Tag bordered={false} color="processing" style={{ margin: 0, fontSize: 11 }}>
+                            子进程 / HTTP
+                          </Tag>
+                        </Space>
+                        <Button
+                          size="small"
+                          icon={<PlugsConnected size={13} weight="bold" />}
+                          onClick={() => setExtModalOpen(true)}
                         >
-                          <Button
-                            size="small"
-                            danger
-                            icon={<Stop size={13} />}
-                            loading={busyAction === 'quit_box'}
-                            disabled={!connected || isRunning || advising || Boolean(busyAction)}
-                          >
-                            退出盒子
+                          管理插件
+                        </Button>
+                      </div>
+                      {sdkStrategyOptions.length > 0 ? (
+                        <Select
+                          style={{ width: '100%' }}
+                          disabled={isRunning || advising}
+                          value={selectedSdkKey || undefined}
+                          placeholder="选择已挂载的外部策略"
+                          options={sdkStrategyOptions.map((o) => ({ value: o.key, label: o.label }))}
+                          onChange={(k) => void handleSelectDeck(k)}
+                        />
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            尚未挂载外部策略插件，可导入或切回 HearthPilot。
+                          </Text>
+                          <Button size="small" onClick={() => setExtModalOpen(true)}>
+                            去挂载
                           </Button>
-                        </Popconfirm>
-                        <Tooltip title="如果盒子一直卡死或启动不了，请先点击「退出盒子」清理残留进程，再重新启动。">
-                          <span
-                            role="img"
-                            aria-label="退出盒子说明"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              color: 'var(--hs-text-muted)',
-                              cursor: 'help',
-                              padding: '0 2px',
+                        </div>
+                      )}
+                    </div>
+                  ) : boxSelected ? (
+                    <div className="hs-radio-subpanel">
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: 6,
+                        }}
+                        role="radiogroup"
+                        aria-label="盒子读取方式"
+                      >
+                        <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--hs-text-secondary)' }}>
+                          读取方式
+                        </span>
+                        <Space size={6} wrap>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={decisionMode === 'box_dom'}
+                            disabled={isMac || isRunning || advising || Boolean(busyAction)}
+                            className={`hs-mode-chip${decisionMode === 'box_dom' ? ' is-selected' : ''}`}
+                            onClick={() => {
+                              if (decisionMode !== 'box_dom') {
+                                void handleSelectDecisionMode('box_dom');
+                              }
                             }}
                           >
-                            <Question size={14} />
-                          </span>
-                        </Tooltip>
-                      </Space>
-                      {boxOcrSelected && (
-                        <>
-                          <Button
-                            size="small"
-                            disabled={isRunning || advising || Boolean(busyAction)}
-                            onClick={() => void handleCalibrateBox()}
+                            {decisionMode === 'box_dom' && <Check size={12} weight="bold" />}
+                            <span>DOM 直读（推荐）</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={decisionMode === 'box_ocr'}
+                            disabled={isMac || isRunning || advising || Boolean(busyAction)}
+                            className={`hs-mode-chip${decisionMode === 'box_ocr' ? ' is-selected' : ''}`}
+                            onClick={() => {
+                              if (decisionMode !== 'box_ocr') {
+                                void handleSelectDecisionMode('box_ocr');
+                              }
+                            }}
                           >
-                            校准推荐区域
-                          </Button>
-                          <Button
-                            size="small"
-                            icon={<Crosshair size={13} />}
-                            loading={regionLoading}
-                            disabled={Boolean(busyAction)}
-                            onClick={() => void handleCheckRegions()}
-                          >
-                            校验区域
-                          </Button>
-                        </>
-                      )}
-                    </Space>
+                            {decisionMode === 'box_ocr' && <Check size={12} weight="bold" />}
+                            <span>OCR 面板识别</span>
+                          </button>
+                        </Space>
+                      </div>
 
-                    {boxWindowMismatch && (
-                      <Alert
-                        className="hs-box-window-warning"
-                        showIcon
-                        type="warning"
-                        style={{ borderRadius: 9, padding: '6px 10px' }}
-                        message={`炉石窗口 ${boxWindowSize.width}×${boxWindowSize.height}，建议 1920×1080`}
-                        action={
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: 6,
+                        }}
+                      >
+                        <Space size={5} wrap>
+                          <Tag
+                            bordered={false}
+                            color={status?.box_status?.running ? 'success' : 'warning'}
+                            style={{ margin: 0, fontSize: 11 }}
+                          >
+                            {status?.box_status?.running ? '● 炉石盒子已运行' : '● 炉石盒子未启动'}
+                          </Tag>
+                          {decisionMode === 'box_dom' && (
+                            <Tag
+                              bordered={false}
+                              color={status?.box_status?.cdp_ready ? 'success' : 'processing'}
+                              style={{ margin: 0, fontSize: 11 }}
+                            >
+                              {status?.box_status?.cdp_ready ? '● DOM 通道已就绪' : '● DOM 未监听'}
+                            </Tag>
+                          )}
+                        </Space>
+                        <Text type="secondary" style={{ fontSize: 11 }}>
+                          {boxOcrSelected
+                            ? '纯 OCR 识别'
+                            : status.box_dom?.ocr_fallback === false
+                              ? '纯 DOM 直读'
+                              : 'DOM + OCR 回退'}
+                        </Text>
+                      </div>
+
+                      <Space wrap size={6}>
+                        <Button
+                          size="small"
+                          type="primary"
+                          icon={<Play size={12.5} weight="fill" />}
+                          loading={busyAction === 'launch_box'}
+                          disabled={!connected || isRunning || advising || Boolean(busyAction)}
+                          onClick={() => void handleLaunchBox()}
+                        >
+                          启动盒子
+                        </Button>
+                        <Space size={3} align="center">
+                          <Popconfirm
+                            title="完全退出炉石盒子？"
+                            description="会结束炉石盒子并清理属于该安装的残留进程。"
+                            okText="退出盒子"
+                            cancelText="取消"
+                            okButtonProps={{ danger: true }}
+                            onConfirm={handleQuitBox}
+                          >
+                            <Button
+                              size="small"
+                              danger
+                              icon={<Stop size={12.5} />}
+                              loading={busyAction === 'quit_box'}
+                              disabled={!connected || isRunning || advising || Boolean(busyAction)}
+                            >
+                              退出盒子
+                            </Button>
+                          </Popconfirm>
+                          <Tooltip title="如果盒子一直卡死或启动不了，请先点击「退出盒子」清理残留进程，再重新启动。">
+                            <span
+                              role="img"
+                              aria-label="退出盒子说明"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                color: 'var(--hs-text-muted)',
+                                cursor: 'help',
+                                padding: '0 2px',
+                              }}
+                            >
+                              <Question size={13.5} />
+                            </span>
+                          </Tooltip>
+                        </Space>
+                        {!boxOcrSelected && (
                           <Button
                             size="small"
                             loading={busyAction === 'align_window'}
-                            disabled={isRunning || advising || Boolean(busyAction)}
+                            disabled={!connected || isRunning || advising || Boolean(busyAction)}
                             onClick={() => void handleAlignWindow()}
                           >
-                            调整
+                            对齐 1080p
                           </Button>
-                        }
-                      />
-                    )}
-
-                    <Text type="secondary" style={{ fontSize: 11.5, lineHeight: 1.45 }}>
-                      {boxOcrSelected
-                        ? '启动盒子后校准推荐区域并校验识别范围；卡死可先点「退出盒子」再重启。'
-                        : '启动盒子后直读出牌推荐；若盒子卡死或启动不了，先点「退出盒子」再重启。'}
-                    </Text>
-                  </div>
-                ) : (
-                  <fieldset disabled={advising} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-                    <div className="hs-inference-bar">
-                      <Space size={6} wrap style={{ minWidth: 0 }}>
-                        <GitBranch size={14} weight="duotone" style={{ color: 'var(--hs-accent)' }} />
-                        <Text strong style={{ fontSize: 12.5 }}>
-                          {activeEngineDisplayName}
-                        </Text>
-                        <Tag
-                          bordered={false}
-                          color={isCustomEngineActive ? 'purple' : 'blue'}
-                          style={{ margin: 0, fontSize: 10.5 }}
-                        >
-                          {isCustomEngineActive ? '自定义引擎' : '内置引擎'}
-                        </Tag>
-                      </Space>
-                      <Space size={5}>
-                        {window.hsDesktop?.openPath && activeEnginePath && (
-                          <Tooltip title={`打开目录：${activeEnginePath}`}>
+                        )}
+                        {boxOcrSelected && (
+                          <>
                             <Button
                               size="small"
-                              icon={<FolderOpen size={12.5} />}
-                              onClick={() => void handleOpenPath(activeEnginePath)}
-                              style={{ borderRadius: 7 }}
-                            />
-                          </Tooltip>
+                              disabled={isRunning || advising || Boolean(busyAction)}
+                              onClick={() => void handleCalibrateBox()}
+                            >
+                              校准区域
+                            </Button>
+                            <Button
+                              size="small"
+                              icon={<Crosshair size={12.5} />}
+                              loading={regionLoading}
+                              disabled={Boolean(busyAction)}
+                              onClick={() => void handleCheckRegions()}
+                            >
+                              校验区域
+                            </Button>
+                          </>
                         )}
-                        <Button
-                          size="small"
-                          disabled={isRunning || Boolean(busyAction)}
-                          onClick={openSwitchEngineModal}
-                          style={{ borderRadius: 7, fontWeight: 600, fontSize: 11.5 }}
-                        >
-                          切换引擎
-                        </Button>
                       </Space>
-                    </div>
 
-                    <div className="hs-inference-bar" style={{ marginBottom: 10 }}>
-                      <Space size={6} wrap style={{ minWidth: 0 }}>
-                        <Cube size={14} weight="duotone" style={{ color: 'var(--hs-accent)' }} />
-                        <Text strong style={{ fontSize: 12.5 }}>
-                          {status?.active_inference_model?.display_name ||
-                            pilotInfo?.config?.checkpoint ||
-                            '官方 HearthPilot R12a'}
-                        </Text>
-                        <Tag
-                          bordered={false}
-                          color={
-                            status?.active_inference_model?.source === 'official' ||
-                            !status?.active_inference_model
-                              ? 'processing'
-                              : 'success'
+                      {boxWindowMismatch && (
+                        <Alert
+                          className="hs-box-window-warning"
+                          showIcon
+                          type="warning"
+                          style={{ borderRadius: 8, padding: '5px 9px' }}
+                          message={`炉石窗口 ${boxWindowSize.width}×${boxWindowSize.height}，建议 1920×1080`}
+                          action={
+                            <Button
+                              size="small"
+                              loading={busyAction === 'align_window'}
+                              disabled={isRunning || advising || Boolean(busyAction)}
+                              onClick={() => void handleAlignWindow()}
+                            >
+                              调整
+                            </Button>
                           }
-                          style={{ margin: 0, fontSize: 10.5 }}
-                        >
-                          {status?.active_inference_model?.source_label || '官方模型'}
-                        </Tag>
-                      </Space>
-                      <Button
-                        size="small"
-                        disabled={Boolean(busyAction)}
-                        onClick={() => void openSwitchModelModal()}
-                        style={{ borderRadius: 7, fontWeight: 600, fontSize: 11.5 }}
-                      >
-                        切换模型
-                      </Button>
-                    </div>
+                        />
+                      )}
 
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        marginBottom: 7,
-                        gap: 8,
-                      }}
-                    >
-                      <div className="hs-eyebrow">
-                        <Sword size={13.5} weight="bold" style={{ color: 'var(--hs-accent)' }} />
-                        <span>训练套牌选择</span>
-                      </div>
-                      <Text type="secondary" style={{ fontSize: 11.5 }}>
-                        内置 {strategyOptions.length || 52} 套模型
+                      <Text type="secondary" style={{ fontSize: 11, lineHeight: 1.45 }}>
+                        {boxOcrSelected
+                          ? '启动盒子后校准推荐区域并校验识别范围；卡死可先点「退出盒子」再重启。'
+                          : '启动盒子后直读出牌推荐；若盒子卡死或启动不了，先点「退出盒子」再重启。'}
                       </Text>
                     </div>
+                  ) : (
+                    <fieldset
+                      disabled={advising}
+                      className="hs-radio-subpanel"
+                      style={{ margin: '7px 0 0', minWidth: 0, gap: 8 }}
+                    >
+                      <div>
+                        <div className="hs-config-step-label">
+                          <span>2. 推理引擎与模型权重</span>
+                        </div>
+                        <div className="hs-inference-bar">
+                          <Space size={6} wrap style={{ minWidth: 0 }}>
+                            <GitBranch size={14} weight="duotone" style={{ color: 'var(--hs-accent)' }} />
+                            <Text strong style={{ fontSize: 12.5 }}>
+                              {activeEngineDisplayName}
+                            </Text>
+                            <Tag
+                              bordered={false}
+                              color={isCustomEngineActive ? 'purple' : 'blue'}
+                              style={{ margin: 0, fontSize: 10.5 }}
+                            >
+                              {isCustomEngineActive ? '自定义引擎' : '内置引擎'}
+                            </Tag>
+                          </Space>
+                          <Space size={5}>
+                            {window.hsDesktop?.openPath && activeEnginePath && (
+                              <Tooltip title={`打开目录：${activeEnginePath}`}>
+                                <Button
+                                  size="small"
+                                  icon={<FolderOpen size={12.5} />}
+                                  onClick={() => void handleOpenPath(activeEnginePath)}
+                                  style={{ borderRadius: 7 }}
+                                />
+                              </Tooltip>
+                            )}
+                            <Button
+                              size="small"
+                              disabled={isRunning || Boolean(busyAction)}
+                              onClick={openSwitchEngineModal}
+                              style={{ borderRadius: 7, fontWeight: 600, fontSize: 11.5 }}
+                            >
+                              切换引擎
+                            </Button>
+                          </Space>
+                        </div>
 
-                    <div className="hs-class-chips">
-                      <button
-                        type="button"
-                        disabled={advising}
-                        className={`hs-class-chip ${classFilter === 'ALL' ? 'active' : ''}`}
-                        onClick={() => handleSelectClassFilter('ALL')}
-                      >
-                        全部 ({strategyOptions.length})
-                      </button>
-                      {HS_CLASSES.map((cls) => {
-                        const count = strategyOptions.filter(
-                          (o) => inferDeckClass(o.key).code === cls.code
-                        ).length;
-                        if (count === 0) return null;
-                        return (
+                        <div className="hs-inference-bar" style={{ marginBottom: 0 }}>
+                          <Space size={6} wrap style={{ minWidth: 0 }}>
+                            <Cube size={14} weight="duotone" style={{ color: 'var(--hs-accent)' }} />
+                            <Text strong style={{ fontSize: 12.5 }}>
+                              {status?.active_inference_model?.display_name ||
+                                pilotInfo?.config?.checkpoint ||
+                                '官方 HearthPilot R12a'}
+                            </Text>
+                            <Tag
+                              bordered={false}
+                              color={
+                                status?.active_inference_model?.source === 'official' ||
+                                !status?.active_inference_model
+                                  ? 'processing'
+                                  : 'success'
+                              }
+                              style={{ margin: 0, fontSize: 10.5 }}
+                            >
+                              {status?.active_inference_model?.source_label || '官方模型'}
+                            </Tag>
+                          </Space>
+                          <Button
+                            size="small"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => void openSwitchModelModal()}
+                            style={{ borderRadius: 7, fontWeight: 600, fontSize: 11.5 }}
+                          >
+                            切换模型
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="hs-config-step-label">
+                          <span>3. 训练套牌选择</span>
+                          <Text type="secondary" style={{ fontSize: 11, fontWeight: 500 }}>
+                            内置 {strategyOptions.length || 52} 套模型
+                          </Text>
+                        </div>
+
+                        <div className="hs-class-chips">
                           <button
-                            key={cls.code}
                             type="button"
                             disabled={advising}
-                            className={`hs-class-chip ${classFilter === cls.code ? 'active' : ''}`}
-                            onClick={() => handleSelectClassFilter(cls.code)}
+                            className={`hs-class-chip ${classFilter === 'ALL' ? 'active' : ''}`}
+                            onClick={() => handleSelectClassFilter('ALL')}
                           >
-                            <span className="hs-class-dot" style={{ backgroundColor: cls.color }} />
-                            <span>{cls.name}</span>
-                            <span style={{ opacity: 0.65, fontSize: 10.5 }}>{count}</span>
+                            全部 ({strategyOptions.length})
                           </button>
-                        );
-                      })}
-                    </div>
-
-                    {classFilter !== 'ALL' && filteredDecks.length > 0 && (
-                      <div className="hs-class-chips">
-                        {filteredDecks.map((opt) => {
-                          const clean = opt.label.replace(/^HearthPilot\s*·\s*/, '').trim();
-                          const isSel = selectedDeck === opt.key;
-                          return (
-                            <button
-                              key={opt.key}
-                              type="button"
-                              disabled={advising}
-                              className={`hs-class-chip ${isSel ? 'active' : ''}`}
-                              onClick={() => handleSelectDeck(opt.key)}
-                            >
-                              {clean}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <Select
-                      disabled={advising}
-                      showSearch
-                      size="middle"
-                      style={{ width: '100%' }}
-                      placeholder="搜索或选择游戏内正在使用的训练卡组"
-                      value={selectedDeck || undefined}
-                      onChange={handleSelectDeck}
-                      optionFilterProp="label"
-                      filterOption={(input, option) =>
-                        String(option?.searchText || '')
-                          .toLowerCase()
-                          .includes(input.toLowerCase())
-                      }
-                      options={filteredDecks.map((opt) => {
-                        const cls = inferDeckClass(opt.key);
-                        const clean = opt.label.replace(/^HearthPilot\s*·\s*/, '').trim();
-                        return {
-                          value: opt.key,
-                          searchText: `${clean} ${cls.name} ${opt.key}`,
-                          label: (
-                            <Space size={7}>
-                              <Tag
-                                bordered={false}
-                                style={{
-                                  margin: 0,
-                                  backgroundColor: `${cls.color}1c`,
-                                  color: cls.color,
-                                  fontWeight: 600,
-                                  fontSize: 11.5,
-                                }}
+                          {HS_CLASSES.map((cls) => {
+                            const count = strategyOptions.filter(
+                              (o) => inferDeckClass(o.key).code === cls.code
+                            ).length;
+                            if (count === 0) return null;
+                            return (
+                              <button
+                                key={cls.code}
+                                type="button"
+                                disabled={advising}
+                                className={`hs-class-chip ${classFilter === cls.code ? 'active' : ''}`}
+                                onClick={() => handleSelectClassFilter(cls.code)}
                               >
-                                {cls.name}
-                              </Tag>
-                              <span style={{ fontWeight: 600 }}>{clean}</span>
-                            </Space>
-                          ),
-                        };
-                      })}
-                    />
+                                <span className="hs-class-dot" style={{ backgroundColor: cls.color }} />
+                                <span>{cls.name}</span>
+                                <span style={{ opacity: 0.65, fontSize: 10.5 }}>{count}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
 
-                    {currentDeckOption?.deck_code && (
-                      <div className="hs-deck-code-bar">
-                        <Tag
-                          bordered={false}
-                          color="processing"
-                          style={{ margin: 0, fontWeight: 600, fontSize: 11, borderRadius: 6, flexShrink: 0 }}
-                        >
-                          卡组代码
-                        </Tag>
-                        <Text
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            fontFamily: 'var(--hs-font-mono)',
-                            fontSize: 11.5,
-                            color: 'var(--hs-text-secondary)',
-                            userSelect: 'all',
-                          }}
-                          ellipsis={{ tooltip: currentDeckOption.deck_code }}
-                        >
-                          {currentDeckOption.deck_code}
-                        </Text>
-                        <Button
-                          size="small"
-                          type={copiedDeckCode ? 'primary' : 'default'}
-                          ghost={copiedDeckCode}
-                          icon={
-                            copiedDeckCode ? (
-                              <CheckCircle size={13} weight="fill" />
-                            ) : (
-                              <Copy size={13} />
-                            )
+                        {classFilter !== 'ALL' && filteredDecks.length > 0 && (
+                          <div className="hs-class-chips">
+                            {filteredDecks.map((opt) => {
+                              const clean = opt.label.replace(/^HearthPilot\s*·\s*/, '').trim();
+                              const isSel = selectedDeck === opt.key;
+                              return (
+                                <button
+                                  key={opt.key}
+                                  type="button"
+                                  disabled={advising}
+                                  className={`hs-class-chip ${isSel ? 'active' : ''}`}
+                                  onClick={() => handleSelectDeck(opt.key)}
+                                >
+                                  {clean}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <Select
+                          disabled={advising}
+                          showSearch
+                          size="middle"
+                          style={{ width: '100%' }}
+                          placeholder="搜索或选择游戏内正在使用的训练卡组"
+                          value={selectedDeck || undefined}
+                          onChange={handleSelectDeck}
+                          optionFilterProp="label"
+                          filterOption={(input, option) =>
+                            String(option?.searchText || '')
+                              .toLowerCase()
+                              .includes(input.toLowerCase())
                           }
-                          onClick={() => void handleCopyDeckCode()}
-                          style={{ flexShrink: 0, borderRadius: 7, fontWeight: 600, fontSize: 11.5 }}
-                        >
-                          {copiedDeckCode ? '已复制' : '复制'}
-                        </Button>
+                          options={filteredDecks.map((opt) => {
+                            const cls = inferDeckClass(opt.key);
+                            const clean = opt.label.replace(/^HearthPilot\s*·\s*/, '').trim();
+                            return {
+                              value: opt.key,
+                              searchText: `${clean} ${cls.name} ${opt.key}`,
+                              label: (
+                                <Space size={7}>
+                                  <Tag
+                                    bordered={false}
+                                    style={{
+                                      margin: 0,
+                                      backgroundColor: `${cls.color}1c`,
+                                      color: cls.color,
+                                      fontWeight: 600,
+                                      fontSize: 11.5,
+                                    }}
+                                  >
+                                    {cls.name}
+                                  </Tag>
+                                  <span style={{ fontWeight: 600 }}>{clean}</span>
+                                </Space>
+                              ),
+                            };
+                          })}
+                        />
+
+                        {currentDeckOption?.deck_code && (
+                          <div className="hs-deck-code-bar">
+                            <Tag
+                              bordered={false}
+                              color="processing"
+                              style={{ margin: 0, fontWeight: 600, fontSize: 11, borderRadius: 6, flexShrink: 0 }}
+                            >
+                              卡组代码
+                            </Tag>
+                            <Text
+                              style={{
+                                flex: 1,
+                                minWidth: 0,
+                                fontFamily: 'var(--hs-font-mono)',
+                                fontSize: 11.5,
+                                color: 'var(--hs-text-secondary)',
+                                userSelect: 'all',
+                              }}
+                              ellipsis={{ tooltip: currentDeckOption.deck_code }}
+                            >
+                              {currentDeckOption.deck_code}
+                            </Text>
+                            <Button
+                              size="small"
+                              type={copiedDeckCode ? 'primary' : 'default'}
+                              ghost={copiedDeckCode}
+                              icon={
+                                copiedDeckCode ? (
+                                  <CheckCircle size={13} weight="fill" />
+                                ) : (
+                                  <Copy size={13} />
+                                )
+                              }
+                              onClick={() => void handleCopyDeckCode()}
+                              style={{ flexShrink: 0, borderRadius: 7, fontWeight: 600, fontSize: 11.5 }}
+                            >
+                              {copiedDeckCode ? '已复制' : '复制'}
+                            </Button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </fieldset>
-                )}
+                    </fieldset>
+                  )}
+                </div>
               </div>
             </div>
           </div>

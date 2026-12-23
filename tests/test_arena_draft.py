@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ def _isolated_arena_test_sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     from engine import state as engine_state
     from hpc_operator.actuator import arena_runner as ar_mod
     from hpc_operator.perception import config as cfg_mod
+    from hpc_strategies.arena import firestone_feed as fs_feed_mod
     from hpc_strategies.arena import hsreplay_feed as feed_mod
 
     cfg_file = tmp_path / "isolated_ui_config.json"
@@ -46,8 +48,13 @@ def _isolated_arena_test_sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
         cache_path=tmp_path / "isolated_hsreplay_cache.json",
         fetcher=lambda _u: (_ for _ in ()).throw(OSError("test network disabled")),
     )
+    isolated_fs_feed = fs_feed_mod.FirestoneArenaStatsFeed(
+        cache_dir=tmp_path / "isolated_fs_cache",
+        fetcher=lambda _u: (_ for _ in ()).throw(OSError("test network disabled")),
+    )
     monkeypatch.setattr(feed_mod, "_DEFAULT_FEED", isolated_feed)
-    monkeypatch.setattr(engine_arena, "_ensure_stats_warmed_async", lambda: None)
+    monkeypatch.setattr(fs_feed_mod, "_DEFAULT_FIRESTONE_FEED", isolated_fs_feed)
+    monkeypatch.setattr(engine_arena, "_ensure_stats_warmed_async", lambda *_a, **_kw: None)
     cfg_mod.update_ui_config_keys({"name": "Tester#1234", "log_root": str(tmp_path), "strategy": "rule:midrange"})
 
 
@@ -510,18 +517,18 @@ def test_rpc_server_arena_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
     assert code == 200
     assert data["ok"] is True
     assert data["config"]["arena_mode"] == "normal"
-    assert data["config"]["draft_source"] == "hsreplay"
+    assert data["config"]["draft_source"] == "fusion"
     assert data["config"]["auto_battle"] is False
     assert data["capabilities"] == {
         "underground_enabled": False,
         "auto_battle_enabled": False,
         "hsbox_draft_enabled": False,
     }
-    assert [opt["key"] for opt in data["draft_source_options"]] == ["hsreplay", "hsbox"]
-    assert data["draft_source_options"][1]["disabled"] is True
+    assert [opt["key"] for opt in data["draft_source_options"]] == ["fusion", "firestone", "hsreplay", "hsbox"]
+    assert data["draft_source_options"][3]["disabled"] is True
     assert [opt["key"] for opt in data["combat_strategy_options"]] == ["hsbox"]
 
-    # Saving underground / auto_battle / hsbox on macOS must safely coerce to normal / False / hsreplay
+    # Saving underground / auto_battle / hsbox on macOS must safely coerce to normal / False / fusion
     save_res, save_code = rpc_server.dispatch_request(
         "POST",
         "/api/arena/config",
@@ -534,7 +541,7 @@ def test_rpc_server_arena_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert save_code == 200 and save_res["ok"] is True
     assert save_res["config"]["arena_mode"] == "normal"
-    assert save_res["config"]["draft_source"] == "hsreplay"
+    assert save_res["config"]["draft_source"] == "fusion"
     assert save_res["config"]["auto_battle"] is False
     assert save_res["config"]["combat_strategy"] == "hsbox"
 
@@ -543,10 +550,11 @@ def test_rpc_server_arena_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not engine_arena.api_arena_start({"draft_source": "hsbox"})["ok"]
     assert not engine_arena.api_arena_start({"advising_only": False, "auto_battle": True})["ok"]
 
-    # Windows defaults to NetEase HSBox, exposes HSBox as the sole combat strategy, and disables auto_battle under HSReplay
+    # Windows defaults to multi-source fusion (Firestone + HSReplay, excluding HSBox),
+    # enables all 4 draft sources, and allows auto_battle (via HSBox DOM) with any draft source
     monkeypatch.setattr(engine_arena.sys, "platform", "win32")
     default_win_cfg = engine_arena._sanitize_arena_config({})
-    assert default_win_cfg["draft_source"] == "hsbox"
+    assert default_win_cfg["draft_source"] == "fusion"
     assert default_win_cfg["combat_strategy"] == "hsbox"
     win_status, win_code = rpc_server.dispatch_request("GET", "/api/arena/status")
     assert win_code == 200 and win_status["ok"] is True
@@ -555,31 +563,23 @@ def test_rpc_server_arena_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
         "auto_battle_enabled": True,
         "hsbox_draft_enabled": True,
     }
-    assert win_status["draft_source_options"][1]["disabled"] is False
-    assert win_status["draft_source_options"][1]["label"] == "网易炉石盒子"
+    assert [opt["key"] for opt in win_status["draft_source_options"]] == ["fusion", "firestone", "hsreplay", "hsbox"]
+    assert win_status["draft_source_options"][3]["disabled"] is False
+    assert win_status["draft_source_options"][3]["label"] == "网易炉石盒子"
     assert [opt["key"] for opt in win_status["combat_strategy_options"]] == ["hsbox"]
 
-    # HSReplay on Windows disables auto_battle both on save and on explicit start
-    hsr_save, hsr_code = rpc_server.dispatch_request(
-        "POST",
-        "/api/arena/config",
-        body={"draft_source": "hsreplay", "auto_battle": True},
-    )
-    assert hsr_code == 200 and hsr_save["ok"] is True
-    assert hsr_save["config"]["draft_source"] == "hsreplay"
-    assert hsr_save["config"]["auto_battle"] is False
-    assert not engine_arena.api_arena_start({"draft_source": "hsreplay", "auto_battle": True})["ok"]
-
-    win_save, win_save_code = rpc_server.dispatch_request(
-        "POST",
-        "/api/arena/config",
-        body={"arena_mode": "underground", "draft_source": "hsbox", "auto_battle": True, "combat_strategy": "rule:aggro"},
-    )
-    assert win_save_code == 200 and win_save["ok"] is True
-    assert win_save["config"]["arena_mode"] == "normal"
-    assert win_save["config"]["draft_source"] == "hsbox"
-    assert win_save["config"]["auto_battle"] is True
-    assert win_save["config"]["combat_strategy"] == "hsbox"
+    # All 4 draft sources can be saved with auto_battle=True on Windows
+    for src_key in ("fusion", "firestone", "hsreplay", "hsbox"):
+        src_save, src_code = rpc_server.dispatch_request(
+            "POST",
+            "/api/arena/config",
+            body={"arena_mode": "underground", "draft_source": src_key, "auto_battle": True, "combat_strategy": "rule:aggro"},
+        )
+        assert src_code == 200 and src_save["ok"] is True
+        assert src_save["config"]["arena_mode"] == "normal"
+        assert src_save["config"]["draft_source"] == src_key
+        assert src_save["config"]["auto_battle"] is True
+        assert src_save["config"]["combat_strategy"] == "hsbox"
 
     monkeypatch.undo()
     sys_snap, sys_code = rpc_server.dispatch_request("GET", "/api/status")
@@ -3185,5 +3185,741 @@ def test_hsbox_dom_fast_path_skips_full_ocr_and_keeps_plaques_steady(tmp_path: P
         is_hero=False,
     )
     assert runner.snapshot()["draft_visible"] is False
+
+
+def _sample_firestone_payloads(*, wr_shift: float = 2.5) -> tuple[dict, dict, dict]:
+    """Build synthetic Firestone classes / cards / draft payloads matching live schema with a controlled WR shift."""
+    classes_payload = {
+        "lastUpdated": "2026-12-23T08:00:00Z",
+        "stats": [
+            {"playerClass": "mage", "totalGames": 25000, "totalsWins": int(25000 * (0.54 + wr_shift / 100.0))},
+            {"playerClass": "warrior", "totalGames": 22000, "totalsWins": int(22000 * (0.50 + wr_shift / 100.0))},
+            {"playerClass": "priest", "totalGames": 18000, "totalsWins": int(18000 * (0.46 + wr_shift / 100.0))},
+        ],
+    }
+    cards_by_class = {
+        "MAGE": {
+            "lastUpdated": "2026-12-23T08:00:00Z",
+            "stats": [
+                {
+                    "cardId": "CS2_029",
+                    "stats": {
+                        "drawn": 4000,
+                        "drawnThenWin": int(4000 * ((56.0 + wr_shift) / 100.0)),
+                        "decksWithCard": 6000,
+                        "decksWithCardThenWin": int(6000 * ((55.0 + wr_shift) / 100.0)),
+                        "decksWithCardOutsideBucket": 3200,
+                        "decksWithCardOutsideBucketThenWin": int(3200 * ((56.2 + wr_shift) / 100.0)),
+                    },
+                },
+                {
+                    "cardId": "CS2_231",
+                    "stats": {
+                        "drawn": 3500,
+                        "drawnThenWin": int(3500 * ((44.0 + wr_shift) / 100.0)),
+                        "decksWithCard": 5000,
+                        "decksWithCardThenWin": int(5000 * ((44.5 + wr_shift) / 100.0)),
+                        "decksWithCardOutsideBucket": 3000,
+                        "decksWithCardOutsideBucketThenWin": int(3000 * ((43.8 + wr_shift) / 100.0)),
+                    },
+                },
+                {
+                    "cardId": "CS2_186",
+                    "stats": {
+                        "drawn": 3000,
+                        "drawnThenWin": int(3000 * ((51.0 + wr_shift) / 100.0)),
+                        "decksWithCard": 4500,
+                        "decksWithCardThenWin": int(4500 * ((51.0 + wr_shift) / 100.0)),
+                        "decksWithCardOutsideBucket": 2800,
+                        "decksWithCardOutsideBucketThenWin": int(2800 * ((47.0 + wr_shift) / 100.0)),
+                    },
+                },
+            ],
+        }
+    }
+    draft_by_class = {
+        "MAGE": {
+            "stats": [
+                {
+                    "cardId": "CS2_029",
+                    "statsByWins": {
+                        "0": {"standalone": {"offered": 5000, "picked": 3500}},
+                        "3": {"standalone": {"offered": 400, "picked": 320}},
+                        "4": {"standalone": {"offered": 300, "picked": 240}},
+                        "6": {"standalone": {"offered": 250, "picked": 210}},
+                    },
+                },
+                {
+                    "cardId": "CS2_186",
+                    "statsByWins": {
+                        "0": {"standalone": {"offered": 5000, "picked": 1200}},
+                        "3": {"standalone": {"offered": 400, "picked": 60}},
+                        "4": {"standalone": {"offered": 300, "picked": 45}},
+                        "6": {"standalone": {"offered": 250, "picked": 30}},
+                    },
+                },
+            ]
+        }
+    }
+    return classes_payload, cards_by_class, draft_by_class
+
+
+def test_firestone_feed_parsing_fallback_and_cache(tmp_path: Path) -> None:
+    from hpc_strategies.arena.firestone_feed import FirestoneArenaStatsFeed, parse_firestone_arena_payload
+
+    classes_payload, cards_by_class, draft_by_class = _sample_firestone_payloads(wr_shift=2.5)
+    snap = parse_firestone_arena_payload(
+        classes_payload=classes_payload,
+        cards_by_class=cards_by_class,
+        draft_by_class=draft_by_class,
+        arena_mode="normal",
+        period="last-patch",
+        source="network",
+    )
+    assert snap.data_arena_mode == "normal"
+    assert snap.class_tiers["MAGE"].rank == 1
+    st = snap.per_class["MAGE"]["CS2_029"]
+    assert abs((st.drawn_win_rate or 0.0) - 58.5) < 0.2
+    assert st.outside_bucket_win_rate is not None and abs(st.outside_bucket_win_rate - 58.7) < 0.2
+    assert st.high_win_pick_rate is not None and st.high_win_pick_rate > 75.0
+
+    # Test period fallback (last-patch 404 -> past-7 succeeds) + disk cache round-trip
+    calls: list[str] = []
+
+    def _fake_fetch(url: str) -> bytes:
+        calls.append(url)
+        if "/last-patch/" in url:
+            raise OSError("404 simulated")
+        if "/classes/" in url:
+            return json.dumps(classes_payload).encode("utf-8")
+        if "/cards/" in url and "/mage.gz.json" in url:
+            return json.dumps(cards_by_class["MAGE"]).encode("utf-8")
+        if "/draft/" in url and "/mage.gz.json" in url:
+            return json.dumps(draft_by_class["MAGE"]).encode("utf-8")
+        return json.dumps({"stats": []}).encode("utf-8")
+
+    cache_dir = tmp_path / "fs_cache"
+    feed = FirestoneArenaStatsFeed(
+        cache_dir=cache_dir,
+        fetcher=_fake_fetch,
+    )
+    live = feed.snapshot(arena_mode="normal", allow_network=True)
+    assert live is not None
+    assert live.source == "network"
+    assert any("/past-7/" in u for u in calls)
+    assert (cache_dir / "firestone_arena_stats.json").is_file()
+
+    # Reload from compact disk cache with zero network calls
+    feed2 = FirestoneArenaStatsFeed(
+        cache_dir=cache_dir,
+        fetcher=lambda _u: (_ for _ in ()).throw(AssertionError("should use cache")),
+    )
+    cached = feed2.snapshot(arena_mode="normal", allow_network=False)
+    assert cached is not None and cached.source == "cache"
+    cached_st = cached.per_class["MAGE"]["CS2_029"]
+    assert cached_st.high_win_pick_rate is not None
+    assert abs(cached_st.high_win_pick_rate - (st.high_win_pick_rate or 0.0)) < 1e-4
+
+
+def test_hsreplay_packages_overlay_and_cache(tmp_path: Path) -> None:
+    packages_payload = {
+        "data": {
+            "MAGE": [
+                {
+                    "package_key_card_id": "EX1_559",  # 大法师安东尼达斯
+                    "package_card_ids": ["CS2_029", "CS2_023", "CS2_024"],
+                    "win_rate": 58.6,
+                    "times_offered": 1200,
+                }
+            ]
+        }
+    }
+    base_payload = _sample_hsreplay_payload()
+    calls = {"n": 0}
+
+    def _fake_fetch(url: str) -> bytes:
+        calls["n"] += 1
+        if "card_packages" in url:
+            return json.dumps(packages_payload).encode("utf-8")
+        return json.dumps(base_payload).encode("utf-8")
+
+    cache_file = tmp_path / "hsr_pkg_cache.json"
+    feed = HsReplayArenaStatsFeed(
+        cache_path=cache_file,
+        fetcher=_fake_fetch,
+        packages_url="https://example.test/card_packages/free/",
+    )
+    snap = feed.snapshot(allow_network=True)
+    assert snap is not None and calls["n"] == 2
+    assert snap.legendary_packages["EX1_559"] == ("CS2_029", "CS2_023", "CS2_024")
+    assert snap.lookup_package_win_rate("EX1_559", "MAGE") == pytest.approx(58.6)
+    assert cache_file.is_file()
+
+    # Reload from cache without network
+    feed2 = HsReplayArenaStatsFeed(cache_path=cache_file)
+    snap2 = feed2.snapshot(allow_network=False)
+    assert snap2 is not None
+    assert snap2.lookup_package_win_rate("EX1_559", "MAGE") == pytest.approx(58.6)
+
+
+def test_multi_source_fusion_scorer_baseline_shift_mode_weights_and_source_scores(tmp_path: Path) -> None:
+    from hpc_operator.actuator.arena_runner import decision_to_dict
+    from hpc_strategies.arena.firestone_feed import FirestoneArenaStatsFeed
+
+    classes_payload, cards_by_class, draft_by_class = _sample_firestone_payloads(wr_shift=2.5)
+    fs_feed = FirestoneArenaStatsFeed(cache_dir=tmp_path / "fs_cache")
+    fs_feed.load_from_payloads(
+        arena_mode="normal",
+        period="last-patch",
+        classes_payload=classes_payload,
+        cards_by_class=cards_by_class,
+        draft_by_class=draft_by_class,
+        source="network",
+    )
+    fs_feed.load_from_payloads(
+        arena_mode="underground",
+        period="last-patch",
+        classes_payload=classes_payload,
+        cards_by_class=cards_by_class,
+        draft_by_class=draft_by_class,
+        source="network",
+    )
+
+    hsr_feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "hsr.json")
+    hsr_payload = {
+        "selected_params": ["game_type:BGT_UNDERGROUND_ARENA", "time_range:LAST_4_DAYS"],
+        "data": {
+            "MAGE": [
+                {"card_id": "CS2_029", "drawn_win_rate": 56.0, "win_rate": 55.2, "num_games": 3000},
+                {"card_id": "CS2_231", "drawn_win_rate": 44.0, "win_rate": 44.3, "num_games": 2800},
+                {"card_id": "CS2_186", "drawn_win_rate": 51.0, "win_rate": 50.8, "num_games": 2600},
+                {"card_id": "EX1_559", "drawn_win_rate": 55.5, "win_rate": 55.0, "num_games": 1800},
+            ],
+            "WARRIOR": [
+                {"card_id": "CS2_108", "drawn_win_rate": 49.0, "win_rate": 49.0, "num_games": 2000},
+            ],
+            "PRIEST": [
+                {"card_id": "CS1_130", "drawn_win_rate": 46.0, "win_rate": 46.0, "num_games": 2000},
+            ],
+        },
+    }
+    hsr_pkg_payload = {
+        "data": {
+            "MAGE": [
+                {
+                    "package_key_card_id": "EX1_559",
+                    "package_card_ids": ["CS2_029", "CS2_186", "CS2_231"],
+                    "win_rate": 58.2,
+                }
+            ]
+        }
+    }
+    hsr_feed.load_from_payload(hsr_payload, packages_payload=hsr_pkg_payload)
+
+    fusion_strat = PublicArenaDraftStrategy(
+        feed=hsr_feed,
+        firestone_feed=fs_feed,
+        draft_source="fusion",
+        allow_network=False,
+    )
+    assert fusion_strat.provider_id == "arena_fusion"
+
+    # 1) HERO_PICK emits both Firestone and HSReplay source_scores (and NEVER includes HSBox)
+    hero_obs = DraftObservation(
+        arena_mode="normal",
+        phase="HERO_PICK",
+        candidates=(
+            DraftCandidate(slot=0, card_id="PRIEST", name_zh="牧师"),
+            DraftCandidate(slot=1, card_id="MAGE", name_zh="法师"),
+            DraftCandidate(slot=2, card_id="WARRIOR", name_zh="战士"),
+        ),
+    )
+    hero_dec = fusion_strat.decide_draft(hero_obs)
+    assert hero_dec.chosen_slot == 1
+    mage_ev = hero_dec.evaluations[1]
+    assert [s["key"] for s in mage_ev.source_scores] == ["firestone", "hsreplay"]
+    assert all(s["active"] is True for s in mage_ev.source_scores)
+    assert all(s["key"] != "hsbox" for s in mage_ev.source_scores)
+
+    # 2) CARD_PICK standardized fusion: +2.5% Firestone baseline shift cancels out on standardized per-source scores!
+    card_obs = DraftObservation(
+        arena_mode="normal",
+        phase="CARD_PICK",
+        hero_class="MAGE",
+        pick_index=5,
+        candidates=(
+            DraftCandidate(slot=0, card_id="CS2_231", name_zh="小精灵"),
+            DraftCandidate(slot=1, card_id="CS2_029", name_zh="火球术"),
+            DraftCandidate(slot=2, card_id="CS2_186", name_zh="作战傀儡"),
+        ),
+    )
+    card_dec = fusion_strat.decide_draft(card_obs)
+    assert card_dec.chosen_slot == 1
+    fireball_ev = card_dec.evaluations[1]
+    assert [s["key"] for s in fireball_ev.source_scores] == ["firestone", "hsreplay"]
+    fs_score = fireball_ev.source_scores[0]["score"]
+    hsr_score = fireball_ev.source_scores[1]["score"]
+    assert abs(fs_score - hsr_score) < 6.0
+    # Normal mode weights Firestone much higher (~0.85) than Underground-only HSReplay (~0.15)
+    assert fireball_ev.source_scores[0]["weight"] > 0.75
+    assert fireball_ev.source_scores[1]["weight"] < 0.25
+    # Verify outside_bucket debias penalized CS2_186 (whose outside_bucket WR is 4pp below in-bucket WR)
+    golem_ev = card_dec.evaluations[2]
+    assert any("孤立" in n for n in golem_ev.fit_notes)
+
+    # Verify Underground mode uses balanced 60/40 weighting
+    ug_obs = DraftObservation(
+        arena_mode="underground",
+        phase="CARD_PICK",
+        hero_class="MAGE",
+        pick_index=5,
+        candidates=card_obs.candidates,
+    )
+    ug_dec = fusion_strat.decide_draft(ug_obs)
+    ug_fb = ug_dec.evaluations[1]
+    assert 0.50 <= ug_fb.source_scores[0]["weight"] <= 0.68
+    assert 0.32 <= ug_fb.source_scores[1]["weight"] <= 0.50
+
+    # 3) LEGENDARY_PACKAGE_PICK uses measured HSReplay whole-package WR & populates source_scores
+    pkg_obs = DraftObservation(
+        arena_mode="normal",
+        phase="LEGENDARY_PACKAGE_PICK",
+        hero_class="MAGE",
+        pick_index=1,
+        candidates=(
+            DraftCandidate(slot=0, card_id="EX1_559", name_zh="大法师安东尼达斯"),
+            DraftCandidate(slot=1, card_id="CS2_186", name_zh="作战傀儡"),
+            DraftCandidate(slot=2, card_id="CS2_231", name_zh="小精灵"),
+        ),
+    )
+    pkg_dec = fusion_strat.decide_draft(pkg_obs)
+    assert pkg_dec.chosen_slot == 0
+    assert pkg_dec.evaluations[0].package_card_ids == ("CS2_029", "CS2_186", "CS2_231")
+    assert len(pkg_dec.evaluations[0].source_scores) >= 1
+
+    # 4) Single-source firestone-only & hsreplay-only modes weight ONLY the chosen source (other shown as reference)
+    fs_only = PublicArenaDraftStrategy(feed=hsr_feed, firestone_feed=fs_feed, draft_source="firestone", allow_network=False)
+    hsr_only = PublicArenaDraftStrategy(feed=hsr_feed, firestone_feed=fs_feed, draft_source="hsreplay", allow_network=False)
+    fs_dec = fs_only.decide_draft(card_obs)
+    hsr_dec = hsr_only.decide_draft(card_obs)
+    assert fs_dec.provider_id == "firestone_public"
+    assert [s["key"] for s in fs_dec.evaluations[1].source_scores if s["active"]] == ["firestone"]
+    assert all(s["weight"] == 0.0 for s in fs_dec.evaluations[1].source_scores if not s["active"])
+    assert hsr_dec.provider_id == "hsreplay_public"
+    assert [s["key"] for s in hsr_dec.evaluations[1].source_scores if s["active"]] == ["hsreplay"]
+    assert all(s["weight"] == 0.0 for s in hsr_dec.evaluations[1].source_scores if not s["active"])
+
+    # 5) Graceful single-source fallback when Firestone feed is empty
+    empty_fs = FirestoneArenaStatsFeed(cache_dir=tmp_path / "empty_fs_cache")
+    fallback_fusion = PublicArenaDraftStrategy(feed=hsr_feed, firestone_feed=empty_fs, draft_source="fusion", allow_network=False)
+    fb_dec = fallback_fusion.decide_draft(card_obs)
+    assert fb_dec.chosen_slot == 1
+    assert [s["key"] for s in fb_dec.evaluations[1].source_scores] == ["hsreplay"]
+
+    # 6) decision_to_dict preserves source_scores for overlay plaques
+    ser = decision_to_dict(card_dec)
+    assert ser is not None
+    assert ser["provider_id"] == "arena_fusion"
+    assert len(ser["evaluations"][1]["source_scores"]) == 2
+    assert ser["evaluations"][1]["source_scores"][0]["short_label"] == "火石"
+    assert ser["evaluations"][1]["source_scores"][1]["short_label"] == "HSR"
+
+    # 7) HSBox draft strategy attaches active HSBox + cached reference scores without mixing HSBox into fusion
+    from dataclasses import replace as _dc_replace
+    from hpc_strategies.arena.hsbox_draft import HsBoxArenaDraftStrategy
+
+    class _FakeBoxDom:
+        def read_ai_draft_recommendation(self):
+            return None
+
+        def read_card_recommendations(self, candidates, is_cut: bool = False):
+            del candidates, is_cut
+            return {}
+
+    box_strat = HsBoxArenaDraftStrategy(
+        dom_client=_FakeBoxDom(),  # type: ignore[arg-type]
+        fallback=fusion_strat,
+    )
+    box_obs = _dc_replace(card_obs, metadata={"hsbox_pick_rates": {0: 12.0, 1: 74.5, 2: 13.5}})
+    box_dec = box_strat.decide_draft(box_obs)
+    assert box_dec.provider_id == "hsbox_dom"
+    assert box_dec.chosen_slot == 1
+    box_srcs = box_dec.evaluations[1].source_scores
+    assert box_srcs[0]["key"] == "hsbox" and box_srcs[0]["active"] is True
+    ref_keys = [s["key"] for s in box_srcs[1:]]
+    assert "firestone" in ref_keys and "hsreplay" in ref_keys
+    assert all(s["active"] is False for s in box_srcs[1:])
+
+
+def test_curve_synergy_dead_card_and_package_parity_across_firestone_and_fusion(tmp_path: Path) -> None:
+    """Verify mana curve, weapon crowding, tribal/spellpower synergy, dead-card damping, and 1+3 package fit apply identically across hsreplay, firestone, and fusion."""
+    from hpc_strategies.arena.firestone_feed import FirestoneArenaStatsFeed
+
+    cat = default_catalog()
+    assert cat is not None
+    raw_db = cat.raw_cards_dict()
+
+    # Build paired Firestone + HSReplay snapshots with equal 50% card WRs so deck-fit deltas are cleanly isolated
+    common_ids = [
+        "CS2_186",  # 作战傀儡 7费白板随从
+        "CS2_106",  # 炽炎战斧 3费武器
+        "CS2_172",  # 血沼迅猛龙 2费野兽随从
+        "CS2_029",  # 火球术 4费火焰伤害法术
+        "CS2_142",  # 狗头人地卜师 2费法伤随从
+        "CS2_023",  # 奥术智慧 3费法术
+        "CS2_231",  # 小精灵 0费随从
+        "EX1_559",  # 大法师安东尼达斯 7费传说
+        "CS2_032",  # 烈焰风暴 7费火焰法术
+    ]
+    fs_cards = {
+        "WARRIOR": {
+            "stats": [
+                {
+                    "cardId": cid,
+                    "stats": {
+                        "drawn": 2000,
+                        "drawnThenWin": 1000,
+                        "decksWithCard": 3000,
+                        "decksWithCardThenWin": 1500,
+                        "decksWithCardOutsideBucket": 2800,
+                        "decksWithCardOutsideBucketThenWin": 1400,
+                    },
+                }
+                for cid in common_ids
+            ]
+        },
+        "MAGE": {
+            "stats": [
+                {
+                    "cardId": cid,
+                    "stats": {
+                        "drawn": 2000,
+                        "drawnThenWin": 1000,
+                        "decksWithCard": 3000,
+                        "decksWithCardThenWin": 1500,
+                        "decksWithCardOutsideBucket": 2800,
+                        "decksWithCardOutsideBucketThenWin": 1400,
+                    },
+                }
+                for cid in common_ids
+            ]
+        },
+    }
+    fs_classes = {
+        "stats": [
+            {"playerClass": "warrior", "totalGames": 20000, "totalsWins": 10000},
+            {"playerClass": "mage", "totalGames": 20000, "totalsWins": 10000},
+        ]
+    }
+    fs_feed = FirestoneArenaStatsFeed(cache_dir=tmp_path / "fs_parity")
+    fs_feed.load_from_payloads(
+        arena_mode="normal",
+        period="last-patch",
+        classes_payload=fs_classes,
+        cards_by_class=fs_cards,
+        draft_by_class={},
+        source="network",
+    )
+
+    hsr_feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "hsr_parity.json")
+    hsr_feed.load_from_payload(
+        {
+            "data": {
+                "WARRIOR": [
+                    {"card_id": cid, "drawn_win_rate": 50.0, "win_rate": 50.0, "popularity": 10.0, "num_games": 2000}
+                    for cid in common_ids
+                ],
+                "MAGE": [
+                    {"card_id": cid, "drawn_win_rate": 50.0, "win_rate": 50.0, "popularity": 10.0, "num_games": 2000}
+                    for cid in common_ids
+                ],
+            }
+        },
+        packages_payload={
+            "data": {
+                "MAGE": [
+                    {
+                        "package_key_card_id": "EX1_559",
+                        "package_card_ids": ["CS2_029", "CS2_032", "CS2_142"],
+                        "win_rate": 55.0,
+                    }
+                ]
+            }
+        },
+    )
+
+    strats = {
+        mode: PublicArenaDraftStrategy(
+            feed=hsr_feed,
+            firestone_feed=fs_feed,
+            draft_source=mode,
+            cards_by_id=raw_db,
+            allow_network=False,
+        )
+        for mode in ("hsreplay", "firestone", "fusion")
+    }
+
+    # 1) Mana curve + weapon crowding: 6x 7-drops & 2x weapons already drafted -> 2-drop Raptor wins in ALL 3 modes with identical curve/synergy deltas!
+    heavy_drafted = ("CS2_186",) * 6 + ("CS2_106",) * 2 + ("CS2_029",) * 12
+    curve_obs = DraftObservation(
+        arena_mode="normal",
+        phase="CARD_PICK",
+        hero_class="WARRIOR",
+        pick_index=21,
+        drafted_card_ids=heavy_drafted,
+        candidates=(
+            DraftCandidate(slot=0, card_id="CS2_186", name_zh="作战傀儡"),
+            DraftCandidate(slot=1, card_id="CS2_106", name_zh="炽炎战斧"),
+            DraftCandidate(slot=2, card_id="CS2_172", name_zh="血沼迅猛龙"),
+        ),
+    )
+    curve_results = {m: s.decide_draft(curve_obs) for m, s in strats.items()}
+    for m, dec in curve_results.items():
+        assert dec.chosen_slot == 2, f"{m} failed mana curve pick"
+        assert dec.evaluations[2].curve_delta > 1.0
+        assert dec.evaluations[0].curve_delta < -1.0
+        assert dec.evaluations[1].synergy_delta < -0.5  # weapon crowding
+    assert curve_results["firestone"].evaluations[2].curve_delta == pytest.approx(curve_results["hsreplay"].evaluations[2].curve_delta)
+    assert curve_results["fusion"].evaluations[2].curve_delta == pytest.approx(curve_results["hsreplay"].evaluations[2].curve_delta)
+    assert curve_results["firestone"].evaluations[1].synergy_delta == pytest.approx(curve_results["hsreplay"].evaluations[1].synergy_delta)
+
+    # 2) Spellpower synergy: deck has 3 damage spells -> Kobold Geomancer (CS2_142) gets +0.6 spellpower synergy in ALL 3 modes!
+    sp_obs = DraftObservation(
+        arena_mode="normal",
+        phase="CARD_PICK",
+        hero_class="MAGE",
+        pick_index=10,
+        drafted_card_ids=("CS2_029", "CS2_029", "CS2_032", "CS2_172", "CS2_172"),
+        candidates=(
+            DraftCandidate(slot=0, card_id="CS2_142", name_zh="狗头人地卜师"),
+            DraftCandidate(slot=1, card_id="CS2_231", name_zh="小精灵"),
+        ),
+    )
+    for m, s in strats.items():
+        sp_dec = s.decide_draft(sp_obs)
+        assert sp_dec.evaluations[0].synergy_delta == pytest.approx(0.6), f"{m} lost spellpower synergy"
+        assert any("法伤协同" in n for n in sp_dec.evaluations[0].fit_notes)
+
+    # 3) Pick 1 Legendary Package (1+3): EVEN in firestone-only mode, 1+3 companion cards expand & get intra-package synergy!
+    pkg_obs = DraftObservation(
+        arena_mode="normal",
+        phase="LEGENDARY_PACKAGE_PICK",
+        hero_class="MAGE",
+        pick_index=1,
+        candidates=(
+            DraftCandidate(slot=0, card_id="EX1_559", name_zh="大法师安东尼达斯"),
+            DraftCandidate(slot=1, card_id="CS2_186", name_zh="作战傀儡"),
+        ),
+    )
+    for m, s in strats.items():
+        pkg_dec = s.decide_draft(pkg_obs)
+        assert pkg_dec.evaluations[0].package_card_ids == ("CS2_029", "CS2_032", "CS2_142"), f"{m} missing 1+3 package expansion"
+        # Companion Kobold Geomancer (CS2_142) + Fireball + Flamestrike triggers intra-package spellpower synergy!
+        assert pkg_dec.evaluations[0].total_score > pkg_dec.evaluations[1].total_score
+
+    # 4) Verify Firestone snapshot computes class_tribe_shares identically to HSReplay
+    fs_snap = fs_feed.snapshot(arena_mode="normal", allow_network=False)
+    hsr_snap = hsr_feed.snapshot(allow_network=False)
+    assert fs_snap is not None and hsr_snap is not None
+    assert fs_snap.class_tribe_shares["WARRIOR"].get("BEAST", 0.0) > 0.0
+    assert fs_snap.class_tribe_shares["WARRIOR"]["BEAST"] == pytest.approx(hsr_snap.class_tribe_shares["WARRIOR"]["BEAST"], abs=0.5)
+
+
+def test_runner_overlay_dwell_and_multi_source_audit_logging(tmp_path: Path) -> None:
+    """Verify overlay dwell guard, multi-source provider log tag, JSONL audit recording, and HSBox score isolation."""
+    from hpc_operator.perception.arena_vision import ArenaScreenPerception
+    from hpc_strategies.arena.firestone_feed import FirestoneArenaStatsFeed
+    from hpc_strategies.arena.hsbox_draft import HsBoxActiveOffer, HsBoxCardRec
+
+    cat = CardCatalog(
+        [
+            {"id": "CS2_029", "name": "火球术", "type": "SPELL", "cost": 4, "cardClass": "MAGE", "collectible": True, "text": "造成6点伤害。"},
+            {"id": "CS2_032", "name": "烈焰风暴", "type": "SPELL", "cost": 7, "cardClass": "MAGE", "collectible": True, "text": "对所有敌方随从造成5点伤害。"},
+            {"id": "CS2_186", "name": "作战傀儡", "type": "MINION", "cost": 7, "attack": 7, "health": 7, "cardClass": "NEUTRAL", "collectible": True, "text": ""},
+        ]
+    )
+    hsr_feed = HsReplayArenaStatsFeed(cache_path=tmp_path / "hsr_audit.json")
+    hsr_feed.load_from_payload(
+        {
+            "selected_params": ["game_type:BGT_UNDERGROUND_ARENA", "time_range:LAST_4_DAYS"],
+            "data": {
+                "ALL": [
+                    {"card_id": "CS2_029", "num_games": 3000, "win_rate": 58.0, "drawn_win_rate": 61.0, "popularity": 10.0},
+                    {"card_id": "CS2_032", "num_games": 3000, "win_rate": 55.0, "drawn_win_rate": 56.0, "popularity": 10.0},
+                    {"card_id": "CS2_186", "num_games": 3000, "win_rate": 46.0, "drawn_win_rate": 46.0, "popularity": 10.0},
+                ],
+                "MAGE": [
+                    {"card_id": "CS2_029", "num_games": 2000, "win_rate": 59.0, "drawn_win_rate": 62.0, "popularity": 12.0},
+                    {"card_id": "CS2_032", "num_games": 2000, "win_rate": 55.0, "drawn_win_rate": 56.0, "popularity": 10.0},
+                    {"card_id": "CS2_186", "num_games": 2000, "win_rate": 46.0, "drawn_win_rate": 46.0, "popularity": 10.0},
+                ],
+            },
+        }
+    )
+    fs_feed = FirestoneArenaStatsFeed(cache_dir=tmp_path / "fs_audit")
+    fs_feed.load_from_payloads(
+        arena_mode="normal",
+        period="last-patch",
+        classes_payload={"stats": [{"playerClass": "mage", "totalGames": 20000, "totalsWins": 11000}]},
+        cards_by_class={
+            "MAGE": {
+                "stats": [
+                    {"cardId": "CS2_029", "stats": {"drawn": 2000, "drawnThenWin": 1280, "decksWithCard": 2200, "decksWithCardThenWin": 1342, "decksWithCardOutsideBucket": 2200, "decksWithCardOutsideBucketThenWin": 1342}},
+                    {"cardId": "CS2_032", "stats": {"drawn": 2000, "drawnThenWin": 1160, "decksWithCard": 2200, "decksWithCardThenWin": 1254, "decksWithCardOutsideBucket": 2200, "decksWithCardOutsideBucketThenWin": 1254}},
+                    {"cardId": "CS2_186", "stats": {"drawn": 2000, "drawnThenWin": 960, "decksWithCard": 2200, "decksWithCardThenWin": 1056, "decksWithCardOutsideBucket": 2200, "decksWithCardOutsideBucketThenWin": 1056}},
+                ]
+            }
+        },
+        draft_by_class={},
+        source="network",
+    )
+
+    # Mock HSBox offer that strongly favors slot 2 (CS2_186, weak card in Firestone/HSReplay) to verify:
+    # 1) HSBox scores are recorded in logs & audit JSONL with a divergence flag, AND
+    # 2) HSBox NEVER contaminates fusion scoring (fusion still picks slot 0 CS2_029!).
+    fake_box_offer = HsBoxActiveOffer(
+        cards=(
+            HsBoxCardRec(card_id="CS2_029", name_zh="火球术", score=65.0, arena_strength="中"),
+            HsBoxCardRec(card_id="CS2_032", name_zh="烈焰风暴", score=70.0, arena_strength="中"),
+            HsBoxCardRec(card_id="CS2_186", name_zh="作战傀儡", score=99.0, arena_strength="强"),
+        ),
+        is_legendary=False,
+    )
+    cands = (
+        DraftCandidate(slot=0, card_id="CS2_029", name_zh="火球术", click_point=(510, 440)),
+        DraftCandidate(slot=1, card_id="CS2_032", name_zh="烈焰风暴", click_point=(790, 440)),
+        DraftCandidate(slot=2, card_id="CS2_186", name_zh="作战傀儡", click_point=(1070, 440)),
+    )
+    perc_pick = ArenaScreenPerception(
+        screen="card_pick",
+        draft_phase="CARD_PICK",
+        candidates=cands,
+        extra={
+            "audit_hsbox_offer": fake_box_offer,
+            "audit_hsbox_pick_rates": {0: 25.0, 1: 30.0, 2: 45.0},
+        },
+    )
+    perc_ready = ArenaScreenPerception(screen="ready_up", note="ready")
+
+    class _SeqPerceiver:
+        def __init__(self) -> None:
+            self.n = 0
+
+        def warmup_async(self) -> None:
+            pass
+
+        def inspect_frame(self, _frame: Any, **_kw: Any) -> ArenaScreenPerception:
+            self.n += 1
+            return perc_pick if self.n <= 2 else perc_ready
+
+    audit_file = tmp_path / "logs" / "arena_draft_test.jsonl"
+    logs: list[tuple[str, str]] = []
+    clicks: list[tuple[int, int]] = []
+    sleeps: list[float] = []
+
+    runner = ArenaAutomationRunner(
+        ArenaRunConfig(
+            arena_mode="normal",
+            draft_source="fusion",
+            auto_battle=False,
+            stability_frames=2,
+            min_overlay_dwell_sec=0.90,
+            draft_audit_path=str(audit_file),
+            log_root=str(tmp_path),
+        ),
+        feed=hsr_feed,
+        firestone_feed=fs_feed,
+        perceiver=_SeqPerceiver(),  # type: ignore[arg-type]
+        catalog=cat,
+        logger=lambda lvl, msg: logs.append((lvl, msg)),
+        capture_fn=lambda: (object(), None),
+        click_fn=lambda x, y: (clicks.append((x, y)) or True),
+        sleep_fn=lambda sec: sleeps.append(float(sec)),
+    )
+    snap = runner.run()
+
+    # Fusion MUST still pick slot 0 (Fireball), ignoring HSBox's 99.0 score on War Golem!
+    assert clicks == [(510, 440)]
+    # Dwell guard MUST have slept close to 0.90s before clicking (since mock sleeps are instant)
+    assert any(s >= 0.80 for s in sleeps), f"expected overlay dwell sleep >=0.80s, got {sleeps}"
+
+    rec_lines = [msg for _lvl, msg in logs if "[策略推荐/多源加权]" in msg]
+    assert len(rec_lines) == 1
+    assert "火" in rec_lines[0] and "H" in rec_lines[0] and "盒99.0" in rec_lines[0]
+    assert "分歧: 盒子推#3作战傀儡" in rec_lines[0]
+    assert not any("[策略推荐/HSReplay]" in msg for _lvl, msg in logs)
+
+    assert snap["draft_audit_count"] == 1
+    assert audit_file.is_file()
+    rows = [json.loads(line) for line in audit_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["provider_id"] == "arena_fusion"
+    assert row["source_picks"]["ours"] == 0
+    assert row["source_picks"]["firestone"] == 0
+    assert row["source_picks"]["hsreplay"] == 0
+    assert row["source_picks"]["hsbox"] == 2
+    assert "hsbox!=ours" in row["disagreements"]
+    assert row["candidates"][2]["sources"]["hsbox"]["score"] == pytest.approx(99.0)
+    assert row["candidates"][2]["sources"]["hsbox"]["pick_rate"] == pytest.approx(45.0)
+
+
+def test_hsreplay_legacy_cache_backfills_packages_once(tmp_path: Path) -> None:
+    """Legacy pre-upgrade HSReplay caches missing `packages_fetched` refresh once to backfill 1+3 package win rates."""
+    import json
+
+    cache_file = tmp_path / "legacy_hsr.json"
+    base_payload = {
+        "data": {
+            "ALL": [{"card_id": "EX1_559", "num_games": 500, "win_rate": 53.0, "drawn_win_rate": 56.0, "popularity": 2.0}],
+            "MAGE": [{"card_id": "EX1_559", "num_games": 500, "win_rate": 53.0, "drawn_win_rate": 56.0, "popularity": 2.0}],
+        }
+    }
+    pkg_payload = {
+        "data": {
+            "MAGE": [{"package_key_card_id": "EX1_559", "package_card_ids": ["CS2_029", "CS2_032", "CS2_142"], "win_rate": 59.2, "times_offered": 1200}]
+        }
+    }
+    # Write a legacy fresh cache wrapper WITHOUT `packages_fetched` or `packages_payload`
+    cache_file.write_text(
+        json.dumps({"fetched_at": 1700000000.0, "url": "https://example.test/cards/", "payload": base_payload}),
+        encoding="utf-8",
+    )
+
+    calls = {"cards": 0, "pkgs": 0}
+
+    def _fetcher(url: str) -> bytes:
+        if "packages" in url:
+            calls["pkgs"] += 1
+            return json.dumps(pkg_payload).encode("utf-8")
+        calls["cards"] += 1
+        return json.dumps(base_payload).encode("utf-8")
+
+    feed = HsReplayArenaStatsFeed(
+        url="https://example.test/cards/",
+        packages_url="https://example.test/packages/",
+        cache_path=cache_file,
+        fetcher=_fetcher,
+        clock=lambda: 1700000100.0,
+    )
+    snap = feed.snapshot(allow_network=True)
+    assert snap is not None
+    assert calls["cards"] == 1 and calls["pkgs"] == 1
+    assert snap.lookup_package_win_rate("EX1_559", "MAGE") == pytest.approx(59.2)
+
+    # Subsequent instance reading the upgraded cache must NOT re-fetch while still fresh
+    feed2 = HsReplayArenaStatsFeed(
+        url="https://example.test/cards/",
+        packages_url="https://example.test/packages/",
+        cache_path=cache_file,
+        fetcher=lambda _u: (_ for _ in ()).throw(AssertionError("should use upgraded disk cache")),
+        clock=lambda: 1700000200.0,
+    )
+    snap2 = feed2.snapshot(allow_network=True)
+    assert snap2 is not None and snap2.source == "cache"
+    assert snap2.lookup_package_win_rate("EX1_559", "MAGE") == pytest.approx(59.2)
+
+
+
 
 

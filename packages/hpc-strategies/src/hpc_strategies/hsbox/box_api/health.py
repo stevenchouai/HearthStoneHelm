@@ -76,13 +76,17 @@ def box_health_error(state):
 
 
 def _probe_cdp_ready(port: int, timeout: float = 1.5) -> bool:
+    import json
     import urllib.request
 
-    url = f"http://127.0.0.1:{int(port)}/json/version"
+    url = f"http://127.0.0.1:{int(port)}/json/list"
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(url, timeout=timeout) as resp:
-            return int(getattr(resp, "status", 200) or 200) == 200
+            if int(getattr(resp, "status", 200) or 200) != 200:
+                return False
+            data = json.loads(resp.read(1024 * 1024).decode("utf-8", "replace"))
+            return isinstance(data, list)
     except Exception:
         return False
 

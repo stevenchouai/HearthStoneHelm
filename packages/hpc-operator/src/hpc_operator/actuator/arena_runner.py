@@ -15,12 +15,16 @@ Lifecycle covered:
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from itertools import chain
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from hpc_protocol import (
@@ -32,10 +36,13 @@ from hpc_protocol import (
     DraftPhase,
 )
 from hpc_strategies.arena import (
+    FirestoneArenaStatsFeed,
+    HsBoxArenaDomClient,
     HsBoxArenaDraftStrategy,
     HsReplayArenaStatsFeed,
     PublicArenaDraftStrategy,
     default_arena_stats_feed,
+    default_firestone_arena_feed,
 )
 
 from ..perception.arena_log import (
@@ -93,7 +100,7 @@ class ArenaRunConfig:
     """Runtime configuration for an Arena automation or read-only draft advisor session."""
 
     arena_mode: ArenaMode = "underground"
-    draft_source: str = "hsreplay"
+    draft_source: str = "fusion"
     auto_battle: bool = True
     auto_new_ticket: bool = False
     auto_buy_ticket_gold: bool = False
@@ -101,6 +108,10 @@ class ArenaRunConfig:
     advising_only: bool = False
     stability_frames: int = 2
     poll_interval_sec: float = 0.65
+    # Minimum time (seconds) that newly refreshed draft plaques remain visible on the overlay
+    # before an automatic pick click fires. `None` defaults to 0.90s in live runs and 0.0s in mocks.
+    min_overlay_dwell_sec: Optional[float] = None
+    draft_audit_path: str = ""
     log_root: str = ""
     player_name: str = ""
 
@@ -253,6 +264,7 @@ def decision_to_dict(decision: Optional[DraftDecision], catalog: Optional[CardCa
                     if (decision.provider_id == "hsbox_dom" and ev.from_public_stats)
                     else ("public_stats" if ev.from_public_stats else "offline_heuristic")
                 ),
+                "source_scores": [dict(s) for s in ev.source_scores],
                 "notes": [ev.reason] if ev.reason else [],
                 "chosen": ev.slot == decision.chosen_slot,
             }
@@ -303,6 +315,7 @@ class ArenaAutomationRunner:
         config: ArenaRunConfig,
         *,
         feed: Optional[HsReplayArenaStatsFeed] = None,
+        firestone_feed: Optional[FirestoneArenaStatsFeed] = None,
         strategy: Optional[ArenaDraftProvider] = None,
         perceiver: Optional[ArenaVisionPerceiver] = None,
         catalog: Optional[CardCatalog] = None,
@@ -317,21 +330,52 @@ class ArenaAutomationRunner:
         self.config = config
         self._catalog = catalog or default_catalog()
         self.feed = feed or default_arena_stats_feed()
+        # Keep custom single-feed unit test injections isolated from live/disk Firestone caches.
+        if firestone_feed is not None:
+            self.firestone_feed: Optional[FirestoneArenaStatsFeed] = firestone_feed
+        elif feed is not None:
+            self.firestone_feed = None
+        else:
+            self.firestone_feed = default_firestone_arena_feed()
+
         raw_db = self._catalog.raw_cards_dict() if self._catalog is not None else {}
+        norm_source = str(self.config.draft_source or "fusion").strip().lower()
+        if norm_source not in ("fusion", "firestone", "hsreplay", "hsbox"):
+            norm_source = "fusion"
+        pub_source = "fusion" if norm_source == "hsbox" else norm_source
+        if feed is not None and firestone_feed is None and pub_source == "fusion":
+            pub_source = "hsreplay"
+
         fallback_strategy = PublicArenaDraftStrategy(
             feed=self.feed,
+            firestone_feed=self.firestone_feed,
+            draft_source=pub_source,
             cards_by_id=raw_db,
             allow_network=False,
         )
         if strategy is not None:
             self.strategy: ArenaDraftProvider = strategy
-        elif self.config.draft_source == "hsbox" and sys.platform == "win32":
+        elif norm_source == "hsbox" and sys.platform == "win32":
             self.strategy = HsBoxArenaDraftStrategy(
                 fallback=fallback_strategy,
                 cards_by_id=raw_db,
             )
         else:
             self.strategy = fallback_strategy
+
+        # Optional lightweight Windows HSBox DOM reader purely for exact 3-card ID recognition
+        # and read-only multi-source audit logging when HSBox is open alongside a non-HSBox scoring
+        # source (NEVER mixes HSBox scores into fusion/Firestone/HSReplay scoring!).
+        self._assist_dom_client: Optional[HsBoxArenaDomClient] = (
+            HsBoxArenaDomClient(timeout=0.35, allow_official_hero_http=True)
+            if (
+                sys.platform == "win32"
+                and norm_source != "hsbox"
+                and perceiver is None
+                and capture_fn is None
+            )
+            else None
+        )
         self.perceiver = perceiver or ArenaVisionPerceiver(catalog=self._catalog)
         self.log_tracker = log_tracker or ArenaLogTracker(
             config.log_root,
@@ -357,10 +401,13 @@ class ArenaAutomationRunner:
         self._startup_focus_attempted = False
         self._macos_canvas_primed = False
         self._last_logged_sig: Optional[tuple[Any, ...]] = None
+        self._decision_first_seen_sig: Optional[tuple[Any, ...]] = None
+        self._decision_first_seen_mono: float = 0.0
         self._pending_sig: Optional[tuple[Any, ...]] = None
         self._pending_frames: int = 0
         self._pending_pick_sig: Optional[tuple[Any, ...]] = None
         self._pending_pick_rates: dict[int, float] = {}
+        self._draft_audit_count: int = 0
         self._optimistic_hero_class: str = ""
         self._matches_played: int = 0
         self._matches_won: int = 0
@@ -611,6 +658,8 @@ class ArenaAutomationRunner:
             "last_decision_ts": decision_ts or None,
             "draft_visible": draft_visible,
             "draft_sidebar_phase": sidebar_phase,
+            "draft_audit_path": str(self.config.draft_audit_path or ""),
+            "draft_audit_count": int(self._draft_audit_count),
         }
 
     def _box_unavailable_reason(self, *, before_queue: bool = False) -> str:
@@ -1049,6 +1098,309 @@ class ArenaAutomationRunner:
         return done_clicks > 0
 
     # ---------------------------------------------------------------- Draft Step Handlers
+    @staticmethod
+    def _provider_log_tag(provider_id: str) -> str:
+        mapping = {
+            "arena_fusion": "多源加权",
+            "firestone_public": "Firestone",
+            "hsreplay_public": "HSReplay",
+            "hsbox_dom": "盒子DOM",
+        }
+        return mapping.get(str(provider_id or "").strip(), str(provider_id or "公开数据"))
+
+    @staticmethod
+    def _hsbox_tier_rank(tier: str) -> int:
+        order = {
+            "T0": 6,
+            "S": 6,
+            "极强": 6,
+            "强": 5,
+            "A": 5,
+            "较强": 4,
+            "B": 4,
+            "中": 3,
+            "C": 3,
+            "较弱": 2,
+            "D": 2,
+            "弱": 1,
+            "差": 1,
+        }
+        return order.get(str(tier or "").strip().upper(), order.get(str(tier or "").strip(), 0))
+
+    def _collect_hsbox_audit_snapshot(
+        self,
+        phase: DraftPhase,
+        candidates: tuple[DraftCandidate, ...],
+        decision: DraftDecision,
+        extra: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Read-only NetEase HSBox comparison snapshot for audit logging ONLY.
+
+        NEVER feeds back into `PublicArenaDraftStrategy` scoring; strictly for post-hoc divergence
+        inspection between Firestone, HSReplay, multi-source fusion, and HSBox.
+        """
+        extra_d = extra or {}
+        by_slot: dict[int, dict[str, Any]] = {}
+        ai_chosen_slot: Optional[int] = None
+        ai_chosen_name = ""
+
+        # If HSBox is already the active strategy, read directly from its evaluations.
+        if decision.provider_id == "hsbox_dom":
+            pick_rates_raw = extra_d.get("hsbox_pick_rates") or extra_d.get("audit_hsbox_pick_rates") or {}
+            for ev in decision.evaluations:
+                entry: dict[str, Any] = {
+                    "score": round(float(ev.total_score), 1),
+                    "win_rate": round(float(ev.drawn_win_rate), 1) if ev.drawn_win_rate is not None else None,
+                    "class_rank": ev.class_rank,
+                    "notes": list(ev.fit_notes),
+                }
+                if ev.slot in pick_rates_raw:
+                    entry["pick_rate"] = round(float(pick_rates_raw[ev.slot]), 1)
+                by_slot[int(ev.slot)] = entry
+            return {
+                "available": bool(by_slot),
+                "by_slot": by_slot,
+                "chosen_slot": decision.chosen_slot if by_slot else None,
+                "ai_chosen_slot": None,
+                "ai_chosen_name": "",
+            }
+
+        dom_client = self._active_dom_client()
+        offer = extra_d.get("audit_hsbox_offer")
+        pick_rates = extra_d.get("audit_hsbox_pick_rates") or {}
+
+        if phase == "HERO_PICK":
+            hero_stats = extra_d.get("audit_hsbox_hero_stats")
+            if hero_stats is None and dom_client is not None:
+                try:
+                    # Only query HSBox hero stats when HSBox CDP is actually reachable (zero traffic when closed).
+                    if dom_client._list_pages():
+                        hero_stats = dom_client.read_hero_stats(self.config.arena_mode)
+                except Exception:
+                    hero_stats = None
+            if isinstance(hero_stats, dict) and hero_stats:
+                for cand in candidates:
+                    cls = str(cand.hero_class or cand.card_id or "").strip().upper()
+                    st = hero_stats.get(cls)
+                    if st is not None:
+                        by_slot[int(cand.slot)] = {
+                            "score": round(float(st.win_rate), 1),
+                            "win_rate": round(float(st.win_rate), 1),
+                            "avg_wins": round(float(st.avg_wins), 2) if getattr(st, "avg_wins", 0) else None,
+                            "class_rank": int(st.rank) if getattr(st, "rank", 0) else None,
+                            "num_games": int(getattr(st, "num_games", 0) or 0),
+                        }
+                box_best = (
+                    max(by_slot.items(), key=lambda kv: (float(kv[1].get("score") or 0.0), -kv[0]))[0]
+                    if by_slot
+                    else None
+                )
+                return {
+                    "available": bool(by_slot),
+                    "by_slot": by_slot,
+                    "chosen_slot": box_best,
+                    "ai_chosen_slot": None,
+                    "ai_chosen_name": "",
+                }
+            return {"available": False, "by_slot": {}, "chosen_slot": None, "ai_chosen_slot": None, "ai_chosen_name": ""}
+
+        if offer is None and dom_client is not None and phase in ("CARD_PICK", "LEGENDARY_PACKAGE_PICK", "REDRAFT_PICK"):
+            try:
+                offer = dom_client.read_active_offer()
+            except Exception:
+                offer = None
+
+        if offer is not None and getattr(offer, "cards", None):
+            for idx, rec in enumerate(offer.cards):
+                if idx >= len(candidates):
+                    break
+                slot = int(candidates[idx].slot)
+                entry: dict[str, Any] = {}
+                if getattr(rec, "score", 0.0) and float(rec.score) > 0.0:
+                    entry["score"] = round(float(rec.score), 1)
+                if getattr(rec, "arena_strength", ""):
+                    entry["strength_tier"] = str(rec.arena_strength)
+                if getattr(rec, "recommend", ""):
+                    entry["recommend"] = str(rec.recommend)
+                if slot in pick_rates:
+                    entry["pick_rate"] = round(float(pick_rates[slot]), 1)
+                if entry:
+                    by_slot[slot] = entry
+
+        for slot_k, pr_val in (pick_rates or {}).items():
+            s_idx = int(slot_k)
+            by_slot.setdefault(s_idx, {})["pick_rate"] = round(float(pr_val), 1)
+
+        if dom_client is not None and phase in ("CARD_PICK", "LEGENDARY_PACKAGE_PICK", "REDRAFT_PICK"):
+            try:
+                ai_rec = dom_client.read_ai_draft_recommendation()
+            except Exception:
+                ai_rec = None
+            if ai_rec is not None and getattr(ai_rec, "action", "") == "choose" and getattr(ai_rec, "cards", None):
+                ai_cid, ai_name = ai_rec.cards[0]
+                ai_chosen_name = str(ai_name or ai_cid or "")
+                for cand in candidates:
+                    if (ai_cid and cand.card_id == ai_cid) or (ai_name and cand.name_zh == ai_name):
+                        ai_chosen_slot = int(cand.slot)
+                        by_slot.setdefault(ai_chosen_slot, {})["ai_chosen"] = True
+                        break
+
+        box_best: Optional[int] = ai_chosen_slot
+        if box_best is None and by_slot:
+            def _box_rank_key(item: tuple[int, dict[str, Any]]) -> tuple[float, float, float, int]:
+                sl, d = item
+                return (
+                    float(d.get("score") or 0.0),
+                    float(d.get("pick_rate") or 0.0),
+                    float(self._hsbox_tier_rank(str(d.get("strength_tier") or ""))),
+                    -sl,
+                )
+
+            best_item = max(by_slot.items(), key=_box_rank_key)
+            if _box_rank_key(best_item)[:3] > (0.0, 0.0, 0.0):
+                box_best = best_item[0]
+
+        return {
+            "available": bool(by_slot) or (ai_chosen_slot is not None),
+            "by_slot": by_slot,
+            "chosen_slot": box_best,
+            "ai_chosen_slot": ai_chosen_slot,
+            "ai_chosen_name": ai_chosen_name,
+        }
+
+    def _record_draft_audit(
+        self,
+        obs: DraftObservation,
+        decision: DraftDecision,
+        hsbox_audit: dict[str, Any],
+    ) -> tuple[str, list[str]]:
+        """Append one structured JSONL audit row and return `(compact_log_candidates, divergence_tags)`."""
+        box_by_slot: dict[int, dict[str, Any]] = dict(hsbox_audit.get("by_slot") or {})
+        fs_scores: dict[int, float] = {}
+        hsr_scores: dict[int, float] = {}
+        cand_rows: list[dict[str, Any]] = []
+        log_parts: list[str] = []
+
+        for ev in decision.evaluations:
+            src_map: dict[str, dict[str, Any]] = {}
+            for s in ev.source_scores:
+                key = str(s.get("key") or "")
+                if key:
+                    src_map[key] = dict(s)
+            if "firestone" in src_map and src_map["firestone"].get("score") is not None:
+                fs_scores[int(ev.slot)] = float(src_map["firestone"]["score"])
+            if "hsreplay" in src_map and src_map["hsreplay"].get("score") is not None:
+                hsr_scores[int(ev.slot)] = float(src_map["hsreplay"]["score"])
+
+            box_info = box_by_slot.get(int(ev.slot))
+            if box_info and "hsbox" not in src_map:
+                src_map["hsbox"] = dict(box_info)
+            elif box_info and "hsbox" in src_map:
+                merged_box = dict(src_map["hsbox"])
+                for bk, bv in box_info.items():
+                    if bk not in merged_box or merged_box[bk] is None:
+                        merged_box[bk] = bv
+                src_map["hsbox"] = merged_box
+
+            cand_rows.append(
+                {
+                    "slot": int(ev.slot),
+                    "card_id": ev.card_id,
+                    "name_zh": ev.name_zh,
+                    "package_card_ids": list(ev.package_card_ids),
+                    "package_names_zh": list(ev.package_names_zh),
+                    "final_score": round(float(ev.total_score), 1),
+                    "base_score": round(float(ev.base_score), 1),
+                    "curve_delta": round(float(ev.curve_delta), 1),
+                    "synergy_delta": round(float(ev.synergy_delta), 1),
+                    "fit_notes": list(ev.fit_notes),
+                    "chosen": ev.slot == decision.chosen_slot,
+                    "sources": src_map,
+                }
+            )
+
+            # Compact per-candidate multi-source snippet for runtime UI log
+            mini_bits: list[str] = []
+            fs_item = src_map.get("firestone")
+            if fs_item and fs_item.get("score") is not None:
+                mini_bits.append(f"火{float(fs_item['score']):.1f}")
+            hsr_item = src_map.get("hsreplay")
+            if hsr_item and hsr_item.get("score") is not None:
+                mini_bits.append(f"H{float(hsr_item['score']):.1f}")
+            bx_item = src_map.get("hsbox")
+            if bx_item:
+                if bx_item.get("score") is not None:
+                    bx_txt = f"盒{float(bx_item['score']):.1f}"
+                elif bx_item.get("pick_rate") is not None:
+                    bx_txt = f"盒选{float(bx_item['pick_rate']):.1f}%"
+                elif bx_item.get("strength_tier"):
+                    bx_txt = f"盒{bx_item['strength_tier']}"
+                else:
+                    bx_txt = ""
+                if bx_item.get("ai_chosen"):
+                    bx_txt = f"{bx_txt}*" if bx_txt else "盒AI*"
+                if bx_txt:
+                    mini_bits.append(bx_txt)
+
+            star = "★" if ev.slot == decision.chosen_slot else " "
+            src_suffix = f"({'/'.join(mini_bits)})" if mini_bits else ""
+            log_parts.append(f"{star}[{ev.slot + 1}]{ev.name_zh} {ev.total_score:.1f}{src_suffix}")
+
+        fs_pick = max(fs_scores.items(), key=lambda kv: (kv[1], -kv[0]))[0] if fs_scores else None
+        hsr_pick = max(hsr_scores.items(), key=lambda kv: (kv[1], -kv[0]))[0] if hsr_scores else None
+        box_pick = hsbox_audit.get("chosen_slot")
+        ours_pick = int(decision.chosen_slot) if decision.evaluations else None
+
+        name_by_slot = {int(ev.slot): ev.name_zh for ev in decision.evaluations}
+        disagreements: list[str] = []
+        div_notes: list[str] = []
+        if box_pick is not None and ours_pick is not None and box_pick != ours_pick:
+            disagreements.append("hsbox!=ours")
+            div_notes.append(f"盒子推#{box_pick + 1}{name_by_slot.get(box_pick, '')}")
+        if fs_pick is not None and hsr_pick is not None and fs_pick != hsr_pick:
+            disagreements.append("firestone!=hsreplay")
+            div_notes.append(
+                f"火石推#{fs_pick + 1}{name_by_slot.get(fs_pick, '')}/HSR推#{hsr_pick + 1}{name_by_slot.get(hsr_pick, '')}"
+            )
+
+        audit_path = str(self.config.draft_audit_path or "").strip()
+        if audit_path:
+            record = {
+                "ts": datetime.now(timezone.utc).astimezone().isoformat(timespec="milliseconds"),
+                "phase": obs.phase,
+                "arena_mode": obs.arena_mode,
+                "draft_source": self.config.draft_source,
+                "provider_id": decision.provider_id,
+                "hero_class": obs.hero_class,
+                "pick_index": int(obs.pick_index),
+                "drafted_count": len(obs.drafted_card_ids),
+                "chosen_slot": ours_pick,
+                "chosen_card_id": decision.chosen_card_id,
+                "chosen_name_zh": decision.chosen_name_zh,
+                "chosen_score": round(float(decision.score), 1),
+                "reason": decision.reason,
+                "source_picks": {
+                    "ours": ours_pick,
+                    "firestone": fs_pick,
+                    "hsreplay": hsr_pick,
+                    "hsbox": box_pick,
+                    "hsbox_ai": hsbox_audit.get("ai_chosen_slot"),
+                },
+                "disagreements": disagreements,
+                "candidates": cand_rows,
+            }
+            try:
+                p = Path(audit_path)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                with p.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+                with self._lock:
+                    self._draft_audit_count += 1
+            except OSError:
+                pass
+
+        return " | ".join(log_parts), div_notes
+
     def _evaluate_candidates(
         self,
         phase: DraftPhase,
@@ -1082,6 +1434,9 @@ class ArenaAutomationRunner:
             self._last_decision = decision
             self._last_decision_ts = time.time()
             now = time.monotonic()
+            if self._decision_first_seen_sig != sig:
+                self._decision_first_seen_sig = sig
+                self._decision_first_seen_mono = now
             self._draft_overlay_until = (
                 now + DRAFT_OVERLAY_TTL if phase in DRAFT_OVERLAY_PHASES else 0.0
             )
@@ -1092,15 +1447,14 @@ class ArenaAutomationRunner:
             self._last_logged_sig = sig
 
         if not already_logged:
-            parts = []
-            for ev in decision.evaluations:
-                star = "★" if ev.slot == decision.chosen_slot else " "
-                parts.append(f"{star}[{ev.slot + 1}]{ev.name_zh}({ev.total_score:.1f})")
-            src_tag = "盒子DOM" if decision.provider_id == "hsbox_dom" else "HSReplay"
+            hsbox_audit = self._collect_hsbox_audit_snapshot(phase, candidates, decision, extra)
+            cand_summary, div_notes = self._record_draft_audit(obs, decision, hsbox_audit)
+            src_tag = self._provider_log_tag(decision.provider_id)
             prefix = f"[竞技场建议/{src_tag}]" if self.config.advising_only else f"[策略推荐/{src_tag}]"
+            div_suffix = f" [分歧: {'；'.join(div_notes)}]" if div_notes else ""
             self._log(
                 "INFO",
-                f"{prefix} {phase} 第 {pick_index} 抓：{' | '.join(parts)} → 推荐「{decision.chosen_name_zh}」（{decision.reason}）",
+                f"{prefix} {phase} 第 {pick_index} 抓：{cand_summary} → 推荐「{decision.chosen_name_zh}」（{decision.reason}）{div_suffix}",
             )
         return decision
 
@@ -1122,6 +1476,8 @@ class ArenaAutomationRunner:
             self._pending_frames = 0
             self._pending_pick_sig = None
             self._pending_pick_rates = {}
+            self._decision_first_seen_sig = None
+            self._decision_first_seen_mono = 0.0
 
     def _build_hsbox_dom_candidates(
         self,
@@ -1167,6 +1523,11 @@ class ArenaAutomationRunner:
             )
         return dom_candidates
 
+    def _active_dom_client(self) -> Optional[HsBoxArenaDomClient]:
+        if isinstance(self.strategy, HsBoxArenaDraftStrategy) and self.config.draft_source == "hsbox":
+            return self.strategy.dom_client
+        return self._assist_dom_client
+
     def _try_hsbox_dom_card_pick_fast_path(
         self,
         frame: Any,
@@ -1180,14 +1541,11 @@ class ArenaAutomationRunner:
         Only activates mid-draft (0 < drafted_count < 30, past Hero Pick & Pick 1 Legendary Package)
         and requires live visual confirmation (`>= 2` HSBox `选择率` plaques on the current frame)
         so Esc menus, disconnect popups, confirm dialogs, or Ready-Up screens always fall back to
-        full-frame safety inspection.
+        full-frame safety inspection. For non-HSBox draft sources, DOM is strictly used for exact
+        3-card ID identification and NEVER passes HSBox pick rates into scoring.
         """
-        if (
-            not isinstance(self.strategy, HsBoxArenaDraftStrategy)
-            or self.config.draft_source != "hsbox"
-            or hero_pending
-            or awaiting_manual_entry
-        ):
+        dom_client = self._active_dom_client()
+        if dom_client is None or hero_pending or awaiting_manual_entry:
             return None
         draft_mode = str(log_snap.get("draft_mode") or "").upper()
         drafted_count = int(log_snap.get("drafted_count") or 0)
@@ -1204,7 +1562,7 @@ class ArenaAutomationRunner:
         if not (callable(is_paddle_fn) and is_paddle_fn()):
             return None
         try:
-            offer = self.strategy.dom_client.read_active_offer()
+            offer = dom_client.read_active_offer()
         except Exception:
             return None
         if offer is None or len(offer.cards) != 3 or offer.is_legendary:
@@ -1227,16 +1585,21 @@ class ArenaAutomationRunner:
                 self._pending_pick_rates = dict(pick_rates)
 
         dom_candidates = self._build_hsbox_dom_candidates(offer)
+        is_hsbox_scoring = isinstance(self.strategy, HsBoxArenaDraftStrategy) and self.config.draft_source == "hsbox"
+        extra_payload: dict[str, Any] = {
+            "candidates_from_hsbox_dom": True,
+            "hsbox_fast_path": True,
+            "audit_hsbox_offer": offer,
+            "audit_hsbox_pick_rates": dict(pick_rates),
+        }
+        if is_hsbox_scoring:
+            extra_payload["hsbox_pick_rates"] = pick_rates
         return ArenaScreenPerception(
             screen="card_pick",
             draft_phase=phase,
             candidates=tuple(dom_candidates),
             note=f"盒子 DOM 极速识别卡牌三选一（{' / '.join(c.name_zh for c in dom_candidates)}）",
-            extra={
-                "hsbox_pick_rates": pick_rates,
-                "candidates_from_hsbox_dom": True,
-                "hsbox_fast_path": True,
-            },
+            extra=extra_payload,
         )
 
     def _reconcile_hsbox_dom_offer(
@@ -1244,13 +1607,15 @@ class ArenaAutomationRunner:
         perc: ArenaScreenPerception,
         log_snap: dict[str, Any],
     ) -> ArenaScreenPerception:
-        """In Windows HSBox DOM mode, replace noisy OCR card names with exact 3-card IDs from `/client-jipaiqi/arena`.
+        """Replace noisy OCR card names with exact 3-card IDs from `/client-jipaiqi/arena` when HSBox DOM is active.
 
         Visual classification still strictly gates WHICH screen we are on (never clicks during hero_confirm,
         ticket_entry, ready_up, rewards, etc.); HSBox DOM provides exact CardIDs/names so OCR jitter never
-        stalls stability or misidentifies a legendary package.
+        stalls stability or misidentifies a legendary package. For non-HSBox sources, HSBox DOM is ONLY used
+        for card-ID identification and NEVER influences scoring.
         """
-        if not isinstance(self.strategy, HsBoxArenaDraftStrategy) or self.config.draft_source != "hsbox":
+        dom_client = self._active_dom_client()
+        if dom_client is None:
             return perc
         is_card_screen = perc.screen in ("legendary_pick", "card_pick")
         if not is_card_screen:
@@ -1265,7 +1630,7 @@ class ArenaAutomationRunner:
             if not has_draft_heading or has_veto:
                 return perc
         try:
-            offer = self.strategy.dom_client.read_active_offer()
+            offer = dom_client.read_active_offer()
         except Exception:
             return perc
         if offer is None or len(offer.cards) != 3:
@@ -1289,7 +1654,11 @@ class ArenaAutomationRunner:
             secondary_point=perc.secondary_point,
             raw_lines=perc.raw_lines,
             note=f"盒子 DOM 识别到{'传说组合包' if is_legend else '卡牌'}三选一（{' / '.join(c.name_zh for c in dom_candidates)}）",
-            extra={**(perc.extra or {}), "candidates_from_hsbox_dom": True},
+            extra={
+                **(perc.extra or {}),
+                "candidates_from_hsbox_dom": True,
+                "audit_hsbox_offer": offer,
+            },
         )
 
     def _wait_for_pick_advance(
@@ -1302,12 +1671,8 @@ class ArenaAutomationRunner:
         is_confirm_step: bool = False,
     ) -> None:
         """Wait for `Arena.log` `pick_seq` or HSBox DOM offer to advance; keep sidebar alive across transition."""
-        use_hsbox_dom = (
-            not is_hero
-            and not is_confirm_step
-            and isinstance(self.strategy, HsBoxArenaDraftStrategy)
-            and self.config.draft_source == "hsbox"
-        )
+        dom_client = self._active_dom_client() if (not is_hero and not is_confirm_step) else None
+        use_hsbox_dom = dom_client is not None
         prev_card_ids = prev_sig[1] if len(prev_sig) >= 2 else ()
 
         log_advanced = False
@@ -1345,9 +1710,9 @@ class ArenaAutomationRunner:
                     if self._draft_overlay_until > 0.0:
                         self._draft_overlay_until = max(self._draft_overlay_until, now + DRAFT_OVERLAY_TTL)
 
-                if step >= 1:
+                if step >= 1 and dom_client is not None:
                     try:
-                        offer = self.strategy.dom_client.read_active_offer()
+                        offer = dom_client.read_active_offer()
                     except Exception:
                         offer = None
                     if offer is not None and len(offer.cards) == 3:
@@ -1439,7 +1804,13 @@ class ArenaAutomationRunner:
             self._stage = "initializing"
 
         mode_zh = "地下竞技场" if self.config.arena_mode == "underground" else "普通竞技场"
-        source_zh = "网易炉石盒子 DOM" if self.config.draft_source == "hsbox" else "HSReplay 公开数据"
+        source_labels = {
+            "fusion": "多数据源加权 (Firestone + HSReplay)",
+            "firestone": "Firestone 公开数据",
+            "hsreplay": "HSReplay 公开数据",
+            "hsbox": "网易炉石盒子 DOM",
+        }
+        source_zh = source_labels.get(str(self.config.draft_source or "fusion").lower(), "多数据源加权")
         action_zh = (
             "只读选牌助手"
             if self.config.advising_only
@@ -1510,16 +1881,34 @@ class ArenaAutomationRunner:
                 "[竞技场] 选牌引擎已启用「网易炉石盒子 DOM」（端口 9222 实时读取选卡指南/精确卡ID/评分/弃牌推荐）。",
             )
         else:
-            snap = self.feed.snapshot(allow_network=False)
-            if snap is None or not snap.pool_card_ids:
+            snap_hsr = self.feed.snapshot(allow_network=False)
+            snap_fs = (
+                self.firestone_feed.snapshot(arena_mode=self.config.arena_mode, allow_network=False)
+                if self.firestone_feed is not None
+                else None
+            )
+            ready_parts: list[str] = []
+            if snap_fs is not None and snap_fs.has_usable_stats:
+                ready_parts.append(f"Firestone({len(snap_fs.pool_card_ids)}卡/{snap_fs.data_window_label or '缓存'})")
+            if snap_hsr is not None and snap_hsr.pool_card_ids:
+                ready_parts.append(
+                    f"HSReplay({len(snap_hsr.pool_card_ids)}卡/{len(snap_hsr.legendary_packages)}包)"
+                )
+            if not ready_parts:
+                err_txt = self.feed.last_error or (self.firestone_feed.last_error if self.firestone_feed else "") or "离线"
                 self._log(
                     "WARN",
-                    f"[竞技场] 公开胜率接口暂不可达（{self.feed.last_error or '离线'}），已自动降级为本地 cards.json 身材关键词启发式选牌。",
+                    f"[竞技场] 公开胜率接口暂不可达（{err_txt}），已自动降级为本地 cards.json 身材关键词启发式选牌。",
                 )
             else:
+                card_cnt = max(
+                    len(snap_fs.pool_card_ids) if snap_fs else 0,
+                    len(snap_hsr.pool_card_ids) if snap_hsr else 0,
+                )
+                pkg_cnt = len(snap_hsr.legendary_packages) if snap_hsr else 0
                 self._log(
                     "SYS",
-                    f"[竞技场] 公开竞技场胜率库已就绪：{len(snap.pool_card_ids)} 张当期卡牌、{len(snap.legendary_packages)} 组传说组合包（{snap.source}）。",
+                    f"[竞技场] 公开竞技场胜率库已就绪：{card_cnt} 张当期卡牌、{pkg_cnt} 组传说组合包（{' + '.join(ready_parts)}）。",
                 )
 
         hero_pending = False
@@ -2096,13 +2485,44 @@ class ArenaAutomationRunner:
                     phase = perc.draft_phase or ("HERO_PICK" if perc.screen == "hero_pick" else "CARD_PICK")
                     stage_key = "redraft_pick" if phase == "REDRAFT_PICK" else perc.screen
                     self._set_stage(stage_key, perc.note)
-                    decision = self._evaluate_candidates(phase, perc.candidates, log_snap, extra=perc.extra)
+                    eval_extra = dict(perc.extra or {})
+                    if (
+                        perc.screen == "legendary_pick"
+                        and self._active_dom_client() is not None
+                        and not eval_extra.get("audit_hsbox_pick_rates")
+                    ):
+                        try:
+                            pr_audit = self._extract_pick_rates_fast(frame)
+                            if pr_audit:
+                                eval_extra["audit_hsbox_pick_rates"] = pr_audit
+                        except Exception:
+                            pass
+                    decision = self._evaluate_candidates(phase, perc.candidates, log_snap, extra=eval_extra)
                     sig = (phase, tuple(c.card_id for c in perc.candidates))
                     if not self._confirm_candidate_stability(sig):
                         settle_dt = 0.50 if (perc.extra or {}).get("hsbox_fast_path") else 0.32
                         if not self._sleep(settle_dt):
                             break
                         continue
+
+                    # Ensure newly refreshed draft plaques remain visibly displayed on the overlay
+                    # before the automatic pick click fires (prevents clicking before HUD paints).
+                    dwell_sec = (
+                        max(0.0, float(self.config.min_overlay_dwell_sec))
+                        if self.config.min_overlay_dwell_sec is not None
+                        else (0.90 if self._click_fn is None else 0.0)
+                    )
+                    if dwell_sec > 0.0:
+                        with self._lock:
+                            seen_mono = (
+                                self._decision_first_seen_mono
+                                if self._decision_first_seen_sig == sig
+                                else 0.0
+                            )
+                        if seen_mono > 0.0:
+                            rem_dwell = dwell_sec - (time.monotonic() - seen_mono)
+                            if rem_dwell > 0.02 and not self._sleep(rem_dwell):
+                                break
 
                     self._reset_stability()
                     chosen_cand = next(

@@ -499,9 +499,10 @@ class CalibrationSession:
             return {"text": "抓不到这块画面（框跑到屏幕外了？）", "ok": False}
         patch = cv2.cvtColor(np.asarray(crop), cv2.COLOR_RGB2GRAY)
         score, _offset = battle_entry.match_score(patch, template, radius)
-        ok = score >= battle_entry.NCC_MIN
+        threshold = battle_entry.ncc_threshold(kind)
+        ok = score >= threshold
         return {"text": (f"框内文字匹配 {score:.2f}"
-                         f"（阈值 {battle_entry.NCC_MIN:.2f}）"
+                         f"（阈值 {threshold:.2f}）"
                          + ("，对准了" if ok else "，还没对上：把框拖到字上")),
                 "ok": ok}
 

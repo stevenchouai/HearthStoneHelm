@@ -24,6 +24,48 @@ test('draft overlay maps each score to the left, middle and right slots', () => 
   ]);
 });
 
+test('draft overlay preserves per-source scores alongside weighted total score', () => {
+  const multiCards = [
+    {
+      slot: 0,
+      name_zh: '火球术',
+      base_winrate: 56.4,
+      final_score: 82.4,
+      chosen: true,
+      source_scores: [
+        { key: 'firestone', label: 'Firestone', short_label: '火石', score: 83.8, win_rate: 58.2, weight: 0.65, active: true },
+        { key: 'hsreplay', label: 'HSReplay', short_label: 'HSR', score: 79.9, win_rate: 55.9, weight: 0.35, active: true },
+      ],
+    },
+    {
+      slot: 1,
+      name_zh: '小精灵',
+      base_winrate: 48.1,
+      final_score: 49.0,
+      chosen: false,
+      source_scores: [
+        { key: 'firestone', label: 'Firestone', short_label: '火石', score: 49.5, win_rate: 50.1, weight: 0.65, active: true },
+        { key: 'hsreplay', label: 'HSReplay', short_label: 'HSR', score: 48.0, win_rate: 47.6, weight: 0.35, active: true },
+      ],
+    },
+  ];
+  const view = views.overlayView?.({
+    arena: {
+      running: true,
+      draft_source: 'fusion',
+      auto_battle: true,
+      draft_overlay: { phase: 'CARD_PICK', window, cards: multiCards },
+    },
+  }, []);
+  assert.equal(view?.kind, 'arena');
+  assert.equal(view.dockRight, true);
+  assert.equal(view.cards[0].final_score, 82.4);
+  assert.deepEqual(
+    view.cards[0].source_scores?.map((s) => [s.key, s.short_label, s.score, s.active]),
+    [['firestone', '火石', 83.8, true], ['hsreplay', 'HSR', 79.9, true]],
+  );
+});
+
 test('draft overlay is hidden without a foreground game or a confirmed draft', () => {
   assert.equal(views.overlayView?.({ arena: { ...arena, draft_overlay: null } }, []), null);
   assert.equal(views.overlayView?.({ arena: { ...arena, draft_overlay: { ...arena.draft_overlay, window: null } } }, []), null);

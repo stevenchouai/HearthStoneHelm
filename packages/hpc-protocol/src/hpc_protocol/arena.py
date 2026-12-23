@@ -89,6 +89,7 @@ class DraftCandidateEval:
     package_mean_score: Optional[float] = None
     win_rate_metric: str = "drawn"  # "drawn" | "deck" | "class" | "none"
     data_source_note: str = ""
+    source_scores: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -111,6 +112,7 @@ class DraftCandidateEval:
             "package_mean_score": round(float(self.package_mean_score), 2) if self.package_mean_score is not None else None,
             "win_rate_metric": self.win_rate_metric,
             "data_source_note": self.data_source_note,
+            "source_scores": [dict(item) for item in self.source_scores],
         }
 
 

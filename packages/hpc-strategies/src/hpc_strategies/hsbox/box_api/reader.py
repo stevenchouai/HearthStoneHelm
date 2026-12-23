@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -189,11 +190,15 @@ class BoxDomSource:
         self._pages: list[dict] = []
         self._pages_at = 0.0
         self._next_probe = 0.0
-        # 诊断用：最近一次失败原因 / 最近一次读到文字的页面 URL。
+        # 诊断用：最近一次失败原因 / 最近一次读到文字的页面 URL / CDP 健康统计。
         self.last_error = ""
         self.last_page_url = ""
         self.last_candidates: list[tuple[str, int, int, int]] = []
         self.last_unsupported_text = ""
+        self.consecutive_failures: int = 0
+        self.total_failures: int = 0
+        self.failed_since: float = 0.0
+        self.last_success_at: float = 0.0
 
     # ---------------------------------------------------------------- 外部接口
     def read_text(self, prefer_hints=()) -> str:
@@ -248,12 +253,14 @@ class BoxDomSource:
                         break
             self.last_candidates = candidates[:8]
             if best_key[1]:
-                self._next_probe = 0.0
-                self.last_error = ""
+                self._mark_cdp_alive(now)
                 self.last_unsupported_text = ""
                 return best_text[:_MAX_TEXT]
             self.last_unsupported_text = unsupported_text
-            if last_exc is not None and not evaluated:
+            if evaluated > 0:
+                # 调试端口已正常响应（只是当前面板暂时无动作词或提示未适配）。
+                self._mark_cdp_alive(now)
+            elif last_exc is not None:
                 # 有页面但一条都没读通：当作连接失败，退避，别每秒重连。
                 self._register_failure(last_exc, now)
             return ""
@@ -311,15 +318,46 @@ class BoxDomSource:
                     continue
                 if text:
                     self.last_page_url = url
-                    self._next_probe = 0.0
-                    self.last_error = ""
+                    self._mark_cdp_alive(now)
                     return text[:_MAX_TEXT]
             return ""
 
+    def is_cdp_persistently_unavailable(
+        self,
+        *,
+        min_seconds: float = 60.0,
+        min_failures: int = 4,
+    ) -> bool:
+        """Return True when CDP has been failing continuously beyond both thresholds."""
+        with self._lock:
+            if self.consecutive_failures < max(1, int(min_failures)):
+                return False
+            if self.failed_since <= 0.0:
+                return False
+            return (self._clock() - self.failed_since) >= float(min_seconds)
+
     # ---------------------------------------------------------------- 内部实现
+    def _mark_cdp_alive(self, now: float) -> None:
+        self._next_probe = 0.0
+        self.last_error = ""
+        self.consecutive_failures = 0
+        self.failed_since = 0.0
+        self.last_success_at = now
+
     def _register_failure(self, exc: Exception, now: float) -> None:
         self.last_error = str(exc) or type(exc).__name__
-        self._next_probe = now + self.retry_seconds
+        self.consecutive_failures += 1
+        self.total_failures += 1
+        if self.failed_since <= 0.0:
+            self.failed_since = now
+        if self.retry_seconds <= 0:
+            backoff = 0.0
+        else:
+            # 渐进退避：首错 2s -> 二错 4s -> 三错及以上封顶 retry_seconds(默认 8s)，
+            # 避免单次换牌/开局抖动就把 DOM 封死 8 秒并迫使整回合退化为 OCR。
+            step = 2.0 * (2 ** min(self.consecutive_failures - 1, 2))
+            backoff = min(self.retry_seconds, step)
+        self._next_probe = now + backoff
         self._pages = []
         self._pages_at = 0.0
 
@@ -366,13 +404,15 @@ class BoxApiRecommendationReader:
     def __init__(self, config, fallback, *, port=None, clock=time.time,
                  text_normalizer=None, source=None, required_hints=(),
                  stable_interval_seconds=None, read_timeout_seconds=None,
-                 stable_attempts=None, allow_ocr_fallback: bool = True):
+                 stable_attempts=None, allow_ocr_fallback: bool = True,
+                 skip_cold_ocr_fallback: bool = False):
         if fallback is None:
             raise ValueError("box reader 必须传 OCR fallback reader")
         self.config = config
         self.fallback = fallback
         self.text_normalizer = text_normalizer
         self.allow_ocr_fallback = bool(allow_ocr_fallback)
+        self.skip_cold_ocr_fallback = bool(skip_cold_ocr_fallback)
         self.required_hints = tuple(
             hint for hint in (required_hints or ()) if hint)
         self._clock = clock
@@ -413,11 +453,26 @@ class BoxApiRecommendationReader:
         if callable(clear):
             clear()
 
+    def _fallback_is_cold_paddle(self) -> bool:
+        """Return True if falling back to OCR would trigger a ~30-40s Windows PaddleOCR cold load."""
+        if sys.platform == "darwin":
+            return False
+        backend = getattr(self.fallback, "backend", None)
+        if backend is None or not hasattr(backend, "engine"):
+            return False
+        if getattr(backend, "_use_apple_vision", False):
+            return False
+        return (
+            getattr(backend, "engine", None) is None
+            and getattr(backend, "engine_factory", None) is None
+        )
+
     # ---------------------------------------------------------------- 读取入口
     def read(self, frame_supplier, roi_supplier):
         """先读 DOM；命中返回 DOM 证据，否则回退 OCR。"""
         text, raw_text = self._read_stable_with_raw()
         if text:
+            self._logged_error = ""
             # 契约要求：返回证据前必须拿到 frame（frame_id 透传给 parser）。
             frame = frame_supplier()
             return self._evidence(frame, text, raw_text=raw_text)
@@ -425,6 +480,9 @@ class BoxApiRecommendationReader:
         if getattr(self.source, "last_unsupported_text", ""):
             raise OcrRejectedError("box_recommendation_unsupported", (None,))
         if not self.allow_ocr_fallback:
+            raise OcrRejectedError("recommendation_not_stable", (None,))
+        if self.skip_cold_ocr_fallback and self._fallback_is_cold_paddle():
+            self._note_fallback(skipped_cold_ocr=True)
             raise OcrRejectedError("recommendation_not_stable", (None,))
         self._note_fallback()
         if self.fallback is None:             # 正常构造不会出现，防御性分支
@@ -436,11 +494,15 @@ class BoxApiRecommendationReader:
         """同 :meth:`read`，但 frame 已经拿到。"""
         text, raw_text = self._read_stable_with_raw()
         if text:
+            self._logged_error = ""
             return self._evidence(frame, text, raw_text=raw_text)
 
         if getattr(self.source, "last_unsupported_text", ""):
             raise OcrRejectedError("box_recommendation_unsupported", (None,))
         if not self.allow_ocr_fallback:
+            raise OcrRejectedError("recommendation_not_stable", (None,))
+        if self.skip_cold_ocr_fallback and self._fallback_is_cold_paddle():
+            self._note_fallback(skipped_cold_ocr=True)
             raise OcrRejectedError("recommendation_not_stable", (None,))
         self._note_fallback()
         if self.fallback is None:
@@ -647,7 +709,13 @@ class BoxApiRecommendationReader:
     # ---------------------------------------------------------------- 内部实现
     def _read_stable_with_raw(self) -> tuple[str, str]:
         """连续采样，最近两次归一化文本一致才算命中（容忍首帧重绘抖动），
-        同时保留去噪后、动作归一前的原始 DOM 文本（含卡名行），供解析器和连续发现判变更用。"""
+        同时保留去噪后、动作归一前的原始 DOM 文本（含卡名行），供解析器和连续发现判变更用。
+
+        最多采样 ``stable_attempts`` 次，任一相邻两次一致即返回；当 CDP 正常
+        连接（无 ``last_error``）且仅遇到面板重绘空帧时，即使启用了 OCR 兜底
+        也先完成 DOM 采样，避免单帧空读立刻退化为缓慢的 OCR 链路。若 CDP 已
+        报错进入退避，则立即返回空串不做无谓 sleep。
+        """
         interval = self.stable_interval
         previous = ""
         samples = max(1, int(self.stable_attempts))
@@ -657,7 +725,11 @@ class BoxApiRecommendationReader:
             current, cleaned = self._prepare_with_raw(
                 self.source.read_text(self.required_hints))
             if not current:
-                if index + 1 < samples and not self.allow_ocr_fallback:
+                if getattr(self.source, "last_error", ""):
+                    return "", ""
+                if getattr(self.source, "last_unsupported_text", ""):
+                    return "", ""
+                if index + 1 < samples:
                     previous = ""
                     continue
                 return "", ""
@@ -740,12 +812,20 @@ class BoxApiRecommendationReader:
             raw_text=raw_text or normalized_text,
         )
 
-    def _note_fallback(self) -> None:
+    def _note_fallback(self, *, skipped_cold_ocr: bool = False) -> None:
         """回退时打一行提示；同一个错误只打一次，避免刷屏。"""
         error = getattr(self.source, "last_error", "") or ""
-        if not error or error == self._logged_error:
+        key = (error, bool(skipped_cold_ocr))
+        if not error or key == self._logged_error:
             return
-        self._logged_error = error
+        self._logged_error = key
+        if skipped_cold_ocr:
+            warn_print(
+                "[盒子API] 调试端口读取失败（{}），纯 DOM 模式已跳过冷启 OCR，等待调试端口重试".format(
+                    error
+                )
+            )
+            return
         warn_print("[盒子API] 调试端口读取失败，回退 OCR：{}".format(error))
 
 

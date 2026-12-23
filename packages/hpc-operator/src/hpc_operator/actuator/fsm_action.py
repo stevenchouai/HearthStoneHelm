@@ -136,6 +136,7 @@ def _box_recommendation_inputs(config, parser, settings):
             text_normalizer=parser.normalize_action_text,
             stable_interval_seconds=settings["stable_interval_seconds"],
             allow_ocr_fallback=settings["ocr_fallback"],
+            skip_cold_ocr_fallback=bool(settings["dom_only"]),
         )
 
     turn = build(config.recommendation_roi, recommendation_reader, BATTLE_REQUIRED_HINTS)
@@ -1613,6 +1614,39 @@ def print_out():
     return
 
 
+_box_cdp_degraded_warned_at = 0.0
+
+
+def _warn_if_box_cdp_degraded() -> bool:
+    """Emit a throttled warning when HSBox CDP 9222 stays continuously unavailable."""
+    global _box_cdp_degraded_warned_at
+    if sys.platform != "win32":
+        return False
+    using_box = bool(getattr(recommendation_flow, "box_ai", False)) or effective_uses_box_ai()
+    if not using_box:
+        return False
+    for reader in (_box_dom_dom_reader, _box_dom_mulligan_reader):
+        source = getattr(reader, "source", None)
+        checker = getattr(source, "is_cdp_persistently_unavailable", None)
+        if not callable(checker):
+            continue
+        try:
+            if not checker(min_seconds=60.0, min_failures=4):
+                continue
+        except Exception:
+            continue
+        now = time.monotonic()
+        if now - _box_cdp_degraded_warned_at >= 60.0:
+            _box_cdp_degraded_warned_at = now
+            err = str(getattr(source, "last_error", "") or "timed out")
+            warn_print(
+                f"[盒子警告] 炉石盒子调试端口持续无响应超过 60s（{err}），"
+                "疑似盒子内置浏览器卡死，建议本局结束后点击「退出盒子 → 启动盒子」。"
+            )
+        return True
+    return False
+
+
 def _abort_if_box_crashed(*, before_queue: bool = False) -> bool:
     """Windows 盒子熔断守卫：检测到炉石盒子持续闪退/卡死/DOM 断连时置位停机并禁止开下一把。"""
     global quitting_flag, stop_after_current_game, box_stop_reason
@@ -1712,14 +1746,25 @@ def ChoosingHeroAction():
         _chk_frame, _ = _be.capture_client_frame()
         if _chk_frame is not None:
             _ui = _be.identify(_chk_frame)
-            _start_info = (_ui or {}).get("start") or {}
-            if (_ui or {}).get("state") == "deck_select" and not _start_info.get("visible"):
-                warn_print(
-                    f"⚠️ 当前停在选择套牌界面但尚未选中套牌（「开始」按钮不可用，"
-                    f"score={_start_info.get('score', -1)}），请在炉石中先选择一套卡组，脚本将继续等待…"
-                )
-                time.sleep(2.0)
-                return FSM_CHOOSING_HERO
+            if (_ui or {}).get("state") == "deck_select":
+                _clickable, _start_diag = _be.start_button_clickable(_chk_frame, _ui)
+                if not _clickable:
+                    _sz = _start_diag.get("source_size")
+                    _sz_txt = f", size={_sz[0]}x{_sz[1]}" if isinstance(_sz, list) and len(_sz) == 2 else ""
+                    _chroma_txt = (
+                        f", chroma={_start_diag.get('mean_chroma', 0):.1f}"
+                        f", vivid={_start_diag.get('vivid_ratio', 0):.2f}"
+                        f", luma={_start_diag.get('mean_luma', 0):.0f}"
+                    )
+                    warn_print(
+                        f"⚠️ 当前停在选择套牌界面但尚未选中套牌（「开始」按钮不可用，"
+                        f"score={_start_diag.get('score', -1)}{_sz_txt}{_chroma_txt}），"
+                        "请在炉石中先选择一套卡组，脚本将继续等待…"
+                    )
+                    # 明确等待用户点选卡组时不计入异常横跳次数，避免等满 40s 误触发重启炉石
+                    choose_hero_count = max(0, choose_hero_count - 1)
+                    time.sleep(2.0)
+                    return FSM_CHOOSING_HERO
     except Exception:
         pass
 
@@ -1921,6 +1966,7 @@ def ChoosingCardAction():
                 sys.exit(0)
             if _abort_if_box_crashed(before_queue=False):
                 sys.exit(0)
+            _warn_if_box_cdp_degraded()
             fresh = refresh_snapshot()
             if fresh is None:
                 return FSM_ERROR
@@ -3162,6 +3208,8 @@ def _handle_automation_flow_result(result, choice_panel_open=False) -> None:
             message = "发现选择仍在，准备重新点击。"
         elif "box_recommendation_unsupported" in str(result.diagnostics or ""):
             message = "盒子提示「推荐打法暂未适配当前版本」，若存在选择/拼装面板将自动兜底随机选择。"
+        elif "card_not_playable:" in str(result.diagnostics or ""):
+            message = "推荐的手牌当前不可打出（法力不足或场面已满），等待盒子刷新推荐……"
         else:
             message = (
                 "当前推荐暂不可执行，继续重试："
@@ -3333,12 +3381,19 @@ def _run_automatic_battle_step_with_snapshot(snapshot):
             sys.modules[__name__],
             getattr(snapshot, "game_num_turns_in_play", 0),
         )
-    # 待确认动作等待期间不重复报「轮到己方操作」：否则会把上一轮的诊断码顶掉，
-    # 「等待动作结果确认」每 0.3s 重打一遍，浮窗被同四行刷屏（用户 2026-10-30
-    # 反馈）。待确认由 RecommendationFlow 自己按超时重试/等盒子更新。
+    # 待确认动作或稳态重试/等待期间不重复报「轮到己方操作」：否则会把上一轮的
+    # 诊断码顶掉，导致 `already_consumed` / `暂未适配` / `等待动作结果确认` 每 0.3s
+    # 乒乓刷屏上百条（2026-12-23 天梯日志实测刷屏 242 次）。
     if (
         getattr(recommendation_flow, "pending_action", None) is None
-        and last_automation_diagnostic != "observe:waiting_client_animation"
+        and last_automation_diagnostic in (
+            None,
+            "opponent_turn",
+            "observe:opponent_turn",
+            "observe:turn_not_ready",
+            "waiting_turn_end_button",
+            "power_log_unavailable",
+        )
     ):
         _report_automation_diagnostic(
             "my_turn", "轮到己方操作：开始读取推荐……")
@@ -3368,6 +3423,7 @@ def Battling():
             check_hearthstone_liveness()
             if quitting_flag:
                 sys.exit(0)
+            _warn_if_box_cdp_degraded()
             next_state = run_automatic_battle_step()
             if next_state == FSM_QUITTING_BATTLE:
                 if runtime_strategy_override:

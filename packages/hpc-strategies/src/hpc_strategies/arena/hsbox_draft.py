@@ -19,7 +19,7 @@ import json
 import re
 import time
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 from hpc_protocol import (
@@ -815,6 +815,42 @@ class HsBoxArenaDraftStrategy(ArenaDraftProvider):
         except Exception:
             return {}
 
+    def _attach_source_scores(
+        self,
+        obs: DraftObservation,
+        decision: DraftDecision,
+    ) -> DraftDecision:
+        """Populate per-source display scores on HSBox decisions (+ cached Firestone/HSR references)."""
+        if decision.provider_id != self.provider_id or not decision.evaluations:
+            return decision
+        fb_map = self._fallback_eval_map(obs)
+        enriched: list[DraftCandidateEval] = []
+        for ev in decision.evaluations:
+            if ev.source_scores:
+                enriched.append(ev)
+                continue
+            entries: list[dict[str, Any]] = [
+                {
+                    "key": "hsbox",
+                    "label": "网易盒子",
+                    "short_label": "盒子",
+                    "score": round(float(ev.total_score), 1),
+                    "win_rate": round(float(ev.drawn_win_rate), 1) if ev.drawn_win_rate is not None else None,
+                    "impact": None,
+                    "high_win_pick_rate": None,
+                    "num_games": int(ev.num_games),
+                    "weight": 1.0,
+                    "active": True,
+                    "metric": ev.win_rate_metric if ev.drawn_win_rate is not None else "pick_rate",
+                }
+            ]
+            fb_ev = fb_map.get(ev.slot)
+            if fb_ev is not None:
+                for ref in fb_ev.source_scores:
+                    entries.append({**ref, "active": False, "weight": 0.0})
+            enriched.append(replace(ev, source_scores=tuple(entries)))
+        return replace(decision, evaluations=tuple(enriched))
+
     def decide_draft(self, observation: DraftObservation) -> DraftDecision:
         if not observation.candidates:
             return DraftDecision(
@@ -824,10 +860,12 @@ class HsBoxArenaDraftStrategy(ArenaDraftProvider):
                 provider_id=self.provider_id,
             )
         if observation.phase == "HERO_PICK":
-            return self._decide_hero(observation)
-        if observation.phase == "REDRAFT_CUT":
-            return self._decide_redraft_cut(observation)
-        return self._decide_card_or_package(observation)
+            res = self._decide_hero(observation)
+        elif observation.phase == "REDRAFT_CUT":
+            res = self._decide_redraft_cut(observation)
+        else:
+            res = self._decide_card_or_package(observation)
+        return self._attach_source_scores(observation, res)
 
     # ------------------------------------------------------------- Hero Pick
     def _decide_hero(self, obs: DraftObservation) -> DraftDecision:

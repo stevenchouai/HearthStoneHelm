@@ -276,7 +276,22 @@ export interface StatusSnapshot {
 }
 
 export type ArenaMode = 'underground' | 'normal';
-export type ArenaDraftSource = 'hsreplay' | 'hsbox';
+export type ArenaDraftSource = 'fusion' | 'firestone' | 'hsreplay' | 'hsbox';
+
+export interface ArenaSourceScoreItem {
+  key: 'firestone' | 'hsreplay' | 'hsbox' | string;
+  label: string;
+  short_label: string;
+  score: number;
+  win_rate?: number | null;
+  impact?: number | null;
+  high_win_pick_rate?: number | null;
+  num_games?: number;
+  weight?: number;
+  active?: boolean;
+  metric?: string;
+  class_rank?: number | null;
+}
 
 export interface ArenaDraftSourceOption {
   key: ArenaDraftSource;
@@ -324,7 +339,7 @@ export interface ArenaBriefStatus {
         Partial<
           Pick<
             ArenaCandidateEvalItem,
-            'base_score' | 'curve_delta' | 'synergy_delta' | 'fit_notes' | 'class_rank' | 'package_cards' | 'cost' | 'source' | 'win_rate_metric' | 'data_source_note'
+            'base_score' | 'curve_delta' | 'synergy_delta' | 'fit_notes' | 'class_rank' | 'package_cards' | 'cost' | 'source' | 'source_scores' | 'win_rate_metric' | 'data_source_note'
           >
         >
     >;
@@ -367,6 +382,10 @@ export interface ArenaPublicStatsInfo {
   cache_age_hours: number | null;
   class_tiers: ArenaClassTierItem[];
   last_error?: string;
+  sources?: {
+    firestone?: ArenaPublicStatsInfo;
+    hsreplay?: ArenaPublicStatsInfo;
+  };
 }
 
 export interface ArenaPackageCardBrief {
@@ -397,12 +416,14 @@ export interface ArenaCandidateEvalItem {
   class_rank?: number | null;
   fit_notes?: string[];
   source: string;
+  source_scores?: ArenaSourceScoreItem[];
   notes: string[];
   chosen: boolean;
 }
 
 export interface ArenaDraftDecisionView {
   phase: string;
+  provider_id?: string;
   chosen_slot: number;
   chosen_card_id: string;
   chosen_name_zh: string;

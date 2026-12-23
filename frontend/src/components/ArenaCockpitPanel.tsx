@@ -16,6 +16,9 @@ import {
 import {
   ArrowsClockwise,
   ChartBar,
+  Check,
+  CheckCircle,
+  Circle,
   Copy,
   Crown,
   Database,
@@ -116,7 +119,6 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
 }) => {
   const { message } = AntdApp.useApp();
   const [arenaData, setArenaData] = useState<ArenaStatusResponse | null>(() => _cachedArenaStatus);
-  const [hydrated, setHydrated] = useState<boolean>(() => _cachedArenaStatus !== null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [boardTab, setBoardTab] = useState<'draft' | 'tiers'>('draft');
 
@@ -139,7 +141,6 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
       if (res?.ok) {
         _cachedArenaStatus = res;
         setArenaData(res);
-        window.requestAnimationFrame(() => setHydrated(true));
       }
     } catch {
       // status polling will retry
@@ -165,7 +166,7 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
 
   const cfg: ArenaConfig = arenaData?.config || {
     arena_mode: 'normal',
-    draft_source: isWin ? 'hsbox' : 'hsreplay',
+    draft_source: 'fusion',
     auto_battle: false,
     auto_new_ticket: false,
     auto_buy_ticket_gold: false,
@@ -177,9 +178,13 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
   const hsboxDraftEnabled = Boolean(arenaData?.capabilities?.hsbox_draft_enabled ?? isWin);
 
   const effectiveArenaMode: ArenaMode = undergroundEnabled ? cfg.arena_mode : 'normal';
-  const effectiveDraftSource: ArenaDraftSource =
-    hsboxDraftEnabled && cfg.draft_source === 'hsbox' ? 'hsbox' : 'hsreplay';
-  const canAutoBattle = Boolean(autoBattleEnabled && effectiveDraftSource === 'hsbox');
+  const effectiveDraftSource: ArenaDraftSource = (() => {
+    const raw = cfg.draft_source;
+    if (raw === 'hsbox') return hsboxDraftEnabled ? 'hsbox' : 'fusion';
+    if (raw === 'firestone' || raw === 'hsreplay' || raw === 'fusion') return raw;
+    return 'fusion';
+  })();
+  const canAutoBattle = Boolean(autoBattleEnabled);
   const effectiveAutoBattle = canAutoBattle ? Boolean(cfg.auto_battle) : false;
 
   const runner = arenaData?.runner || null;
@@ -193,7 +198,7 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
   const hsWindowMismatch = Boolean(
     hsWindowSize && (hsWindowSize.width !== 1920 || hsWindowSize.height !== 1080)
   );
-  const usingBoxSource = Boolean(isWin && effectiveDraftSource === 'hsbox');
+  const usingBoxSource = Boolean(isWin && (effectiveDraftSource === 'hsbox' || effectiveAutoBattle));
 
   useEffect(() => {
     onUsingBoxChange?.(usingBoxSource);
@@ -462,48 +467,6 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
     }
   };
 
-  const arenaModeOptions = useMemo(
-    () => [
-      { label: '普通竞技场', value: 'normal' as ArenaMode },
-      {
-        label: undergroundEnabled ? '地下竞技场' : '地下竞技场（暂不开放）',
-        value: 'underground' as ArenaMode,
-        disabled: !undergroundEnabled,
-      },
-    ],
-    [undergroundEnabled]
-  );
-
-  const draftSourceOptions = useMemo(
-    () =>
-      hsboxDraftEnabled
-        ? [
-            { label: '网易炉石盒子', value: 'hsbox' as ArenaDraftSource },
-            { label: 'HSReplay 公开数据', value: 'hsreplay' as ArenaDraftSource },
-          ]
-        : [
-            { label: 'HSReplay 公开数据', value: 'hsreplay' as ArenaDraftSource },
-            {
-              label: '网易炉石盒子（仅 Windows）',
-              value: 'hsbox' as ArenaDraftSource,
-              disabled: true,
-            },
-          ],
-    [hsboxDraftEnabled]
-  );
-
-  const scopeOptions = useMemo(
-    () => [
-      { label: '仅选牌实测（30 张）', value: 'draft_only' },
-      {
-        label: canAutoBattle ? '选牌 + 对局实测' : '选牌 + 对局实测（仅支持网易盒子）',
-        value: 'full',
-        disabled: !canAutoBattle,
-      },
-    ],
-    [canAutoBattle]
-  );
-
   const manaCurve = runner?.mana_curve || {};
   const maxCurveCount = Math.max(1, ...MANA_BINS.map((b) => Number(manaCurve[b] || 0)));
   const draftedCount = runner?.drafted_count || 0;
@@ -520,6 +483,46 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
   const stageLabel = isRunning
     ? runner?.stage_label || status.arena?.stage_label || '运行中'
     : '就绪待机';
+
+  const goldEntryActive = Boolean(cfg.auto_new_ticket && cfg.auto_buy_ticket_gold);
+  const arenaSummaryText = useMemo(() => {
+    const srcLabelMap: Record<ArenaDraftSource, string> = {
+      fusion: '多源加权（火石+HSR）',
+      firestone: 'Firestone',
+      hsreplay: 'HSReplay',
+      hsbox: '网易盒子',
+    };
+    const srcLabel = srcLabelMap[effectiveDraftSource] || '多源加权';
+    const scopeLabel = effectiveAutoBattle ? '选牌 + 对局' : '仅选牌 (30张)';
+    const modeLabel = effectiveArenaMode === 'underground' ? '地下竞技场' : '普通竞技场';
+    const entryLabel = goldEntryActive
+      ? '通票 / 金币入场'
+      : cfg.auto_new_ticket
+        ? '旅店通票入场'
+        : '手动入场';
+    return `${srcLabel} → ${scopeLabel} → ${modeLabel} → ${entryLabel}`;
+  }, [effectiveDraftSource, effectiveAutoBattle, effectiveArenaMode, cfg.auto_new_ticket, goldEntryActive]);
+
+  const selectDraftSource = (nextSource: ArenaDraftSource) => {
+    if (isRunning) return;
+    if (nextSource === 'hsbox' && !hsboxDraftEnabled) return;
+    if (nextSource === effectiveDraftSource) return;
+    void handleUpdateConfig({ draft_source: nextSource, combat_strategy: 'hsbox' });
+  };
+
+  const selectScope = (fullAutoBattle: boolean) => {
+    if (isRunning) return;
+    if (fullAutoBattle && !canAutoBattle) return;
+    if (fullAutoBattle === effectiveAutoBattle) return;
+    void handleUpdateConfig({ auto_battle: fullAutoBattle, combat_strategy: 'hsbox' });
+  };
+
+  const selectArenaMode = (nextMode: ArenaMode) => {
+    if (isRunning) return;
+    if (nextMode === 'underground' && !undergroundEnabled) return;
+    if (nextMode === effectiveArenaMode) return;
+    void handleUpdateConfig({ arena_mode: nextMode });
+  };
 
   return (
     <div className="hs-deck-body">
@@ -657,6 +660,13 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                 {startNameHint} →
               </Button>
             )}
+
+            <Tooltip title={`当前生效：${arenaSummaryText}`}>
+              <div className="hs-deck-summary-bar" style={{ marginTop: 8 }}>
+                <span className="hs-deck-summary-label">当前生效：</span>
+                <span className="hs-deck-summary-text">{arenaSummaryText}</span>
+              </div>
+            </Tooltip>
           </div>
 
           {ladderBusy && (
@@ -669,279 +679,339 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
           )}
         </div>
 
-        {/* Compact Arena Config Card */}
+        {/* Plan A+C Arena Config Card (Radio Cards + Inline Mode + Explicit Safety Switches) */}
         <div className="hs-bezel hs-deck-config-card">
-          <div className="hs-bezel-inner" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="hs-bezel-inner" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
               <div className="hs-eyebrow" style={{ marginBottom: 0 }}>
                 <Sword size={14} weight="bold" style={{ color: 'var(--hs-accent)' }} />
                 <span>{canAutoBattle ? '竞技场选牌与对战配置' : '竞技场选牌配置'}</span>
               </div>
               <Tag bordered={false} color="processing" style={{ margin: 0, fontSize: 11 }}>
-                {isWin ? 'Win · 盒子 DOM / HSReplay' : 'macOS · HSReplay'}
+                {isWin ? 'Win · 多源选牌 + 盒子对局' : 'macOS · 火石 / HSReplay'}
               </Tag>
             </div>
 
-            <div
-              className={hydrated ? undefined : 'hs-segmented-no-motion'}
-              style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
-            >
-              {/* 1. 选牌与对战来源 */}
-              <div
-                style={{
-                  padding: '9px 11px',
-                  borderRadius: 10,
-                  background: 'var(--hs-card-elevated)',
-                  border: '1px solid var(--hs-shell-ring)',
-                  minWidth: 0,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: 11.5, color: 'var(--hs-text-secondary)', marginBottom: 5 }}>
-                    竞技场数据源
-                  </div>
-                  <Segmented
-                    size="small"
-                    block
-                    disabled={isRunning}
-                    value={effectiveDraftSource}
-                    onChange={(val) => {
-                      if (val === 'hsbox' && !hsboxDraftEnabled) return;
-                      const nextSource = val as ArenaDraftSource;
-                      void handleUpdateConfig(
-                        nextSource === 'hsreplay'
-                          ? { draft_source: 'hsreplay', auto_battle: false }
-                          : { draft_source: 'hsbox', combat_strategy: 'hsbox' }
-                      );
-                    }}
-                    options={draftSourceOptions}
-                  />
-                </div>
-
-                {usingBoxSource ? (
-                  <div
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 9,
-                      background: 'var(--hs-card-bg)',
-                      border: '1px solid var(--hs-shell-ring)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 7,
-                    }}
-                  >
-                    <Space size={5} wrap>
-                      <Tag
-                        bordered={false}
-                        color={status.box_status?.running ? 'success' : 'warning'}
-                        style={{ margin: 0, fontSize: 11 }}
-                      >
-                        {status.box_status?.running ? '炉石盒子已运行' : '炉石盒子未启动'}
-                      </Tag>
-                      <Tag
-                        bordered={false}
-                        color={status.box_status?.cdp_ready ? 'success' : 'processing'}
-                        style={{ margin: 0, fontSize: 11 }}
-                      >
-                        {status.box_status?.cdp_ready ? 'DOM 通道已就绪' : 'DOM 未监听'}
-                      </Tag>
-                      {status.box_dom?.enabled === false && (
-                        <Tag bordered={false} color="warning" style={{ margin: 0, fontSize: 11 }}>
-                          当前 OCR
-                        </Tag>
+            {/* 1. 竞技场数据源（2×2 高亮单选卡片 + 附带盒子子面板） */}
+            <div>
+              <div className="hs-config-step-label">
+                <span>1. 竞技场选牌数据源</span>
+              </div>
+              <div className="hs-radio-card-grid" role="radiogroup" aria-label="竞技场选牌数据源">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveDraftSource === 'fusion'}
+                  disabled={isRunning}
+                  className={`hs-radio-card${effectiveDraftSource === 'fusion' ? ' is-selected' : ''}`}
+                  onClick={() => selectDraftSource('fusion')}
+                >
+                  <div className="hs-radio-card-top">
+                    <span className="hs-radio-card-title">多数据源加权</span>
+                    <span className="hs-radio-card-check">
+                      {effectiveDraftSource === 'fusion' ? (
+                        <CheckCircle size={16} weight="fill" />
+                      ) : (
+                        <Circle size={16} />
                       )}
-                    </Space>
+                    </span>
+                  </div>
+                  <span className="hs-radio-card-sub">火石 + HSR（推荐 · 不含盒子）</span>
+                </button>
 
-                    <Space size={6} wrap>
-                      <Button
-                        type="primary"
-                        size="small"
-                        icon={<Play size={12.5} weight="fill" />}
-                        loading={busyAction === 'launch_box'}
-                        disabled={!connected || isRunning || Boolean(busyAction)}
-                        onClick={() => void handleLaunchBox()}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveDraftSource === 'firestone'}
+                  disabled={isRunning}
+                  className={`hs-radio-card${effectiveDraftSource === 'firestone' ? ' is-selected' : ''}`}
+                  onClick={() => selectDraftSource('firestone')}
+                >
+                  <div className="hs-radio-card-top">
+                    <span className="hs-radio-card-title">Firestone 公开数据</span>
+                    <span className="hs-radio-card-check">
+                      {effectiveDraftSource === 'firestone' ? (
+                        <CheckCircle size={16} weight="fill" />
+                      ) : (
+                        <Circle size={16} />
+                      )}
+                    </span>
+                  </div>
+                  <span className="hs-radio-card-sub">区分普通/地下 · 大样本</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveDraftSource === 'hsreplay'}
+                  disabled={isRunning}
+                  className={`hs-radio-card${effectiveDraftSource === 'hsreplay' ? ' is-selected' : ''}`}
+                  onClick={() => selectDraftSource('hsreplay')}
+                >
+                  <div className="hs-radio-card-top">
+                    <span className="hs-radio-card-title">HSReplay 公开数据</span>
+                    <span className="hs-radio-card-check">
+                      {effectiveDraftSource === 'hsreplay' ? (
+                        <CheckCircle size={16} weight="fill" />
+                      ) : (
+                        <Circle size={16} />
+                      )}
+                    </span>
+                  </div>
+                  <span className="hs-radio-card-sub">单卡 + 1+3 传说包胜率</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveDraftSource === 'hsbox'}
+                  disabled={isRunning || !hsboxDraftEnabled}
+                  className={`hs-radio-card${effectiveDraftSource === 'hsbox' ? ' is-selected' : ''}`}
+                  onClick={() => selectDraftSource('hsbox')}
+                >
+                  <div className="hs-radio-card-top">
+                    <span className="hs-radio-card-title">网易炉石盒子</span>
+                    <span className="hs-radio-card-check">
+                      {effectiveDraftSource === 'hsbox' ? (
+                        <CheckCircle size={16} weight="fill" />
+                      ) : (
+                        <Circle size={16} />
+                      )}
+                    </span>
+                  </div>
+                  <span className="hs-radio-card-sub">
+                    {hsboxDraftEnabled ? '盒子 DOM 选牌推荐' : '仅支持 Windows'}
+                  </span>
+                </button>
+              </div>
+
+              {usingBoxSource ? (
+                <div className="hs-radio-subpanel">
+                  <Space size={5} wrap>
+                    <Tag
+                      bordered={false}
+                      color={status.box_status?.running ? 'success' : 'warning'}
+                      style={{ margin: 0, fontSize: 11 }}
+                    >
+                      {status.box_status?.running ? '● 炉石盒子已运行' : '● 炉石盒子未启动'}
+                    </Tag>
+                    <Tag
+                      bordered={false}
+                      color={status.box_status?.cdp_ready ? 'success' : 'processing'}
+                      style={{ margin: 0, fontSize: 11 }}
+                    >
+                      {status.box_status?.cdp_ready ? '● DOM 通道已就绪' : '● DOM 未监听'}
+                    </Tag>
+                    {status.box_dom?.enabled === false && (
+                      <Tag bordered={false} color="warning" style={{ margin: 0, fontSize: 11 }}>
+                        当前 OCR
+                      </Tag>
+                    )}
+                  </Space>
+
+                  <Space size={6} wrap>
+                    <Button
+                      type="primary"
+                      size="small"
+                      icon={<Play size={12.5} weight="fill" />}
+                      loading={busyAction === 'launch_box'}
+                      disabled={!connected || isRunning || Boolean(busyAction)}
+                      onClick={() => void handleLaunchBox()}
+                    >
+                      启动盒子
+                    </Button>
+                    <Space size={3} align="center">
+                      <Popconfirm
+                        title="完全退出炉石盒子？"
+                        description="会结束炉石盒子并清理属于该安装的残留进程。"
+                        okText="退出盒子"
+                        cancelText="取消"
+                        okButtonProps={{ danger: true }}
+                        onConfirm={handleQuitBox}
                       >
-                        启动盒子
-                      </Button>
-                      <Space size={3} align="center">
-                        <Popconfirm
-                          title="完全退出炉石盒子？"
-                          description="会结束炉石盒子并清理属于该安装的残留进程。"
-                          okText="退出盒子"
-                          cancelText="取消"
-                          okButtonProps={{ danger: true }}
-                          onConfirm={handleQuitBox}
+                        <Button
+                          size="small"
+                          danger
+                          icon={<Stop size={12.5} />}
+                          loading={busyAction === 'close_box'}
+                          disabled={!connected || isRunning || Boolean(busyAction)}
                         >
-                          <Button
-                            size="small"
-                            danger
-                            icon={<Stop size={12.5} />}
-                            loading={busyAction === 'close_box'}
-                            disabled={!connected || isRunning || Boolean(busyAction)}
-                          >
-                            退出盒子
-                          </Button>
-                        </Popconfirm>
-                        <Tooltip title="如果盒子一直卡死或启动不了，请先点击「退出盒子」清理残留进程，再重新启动。">
-                          <span
-                            role="img"
-                            aria-label="退出盒子说明"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              color: 'var(--hs-text-muted)',
-                              cursor: 'help',
-                              padding: '0 2px',
-                            }}
-                          >
-                            <Question size={13.5} />
-                          </span>
-                        </Tooltip>
-                      </Space>
+                          退出盒子
+                        </Button>
+                      </Popconfirm>
+                      <Tooltip title="如果盒子一直卡死或启动不了，请先点击「退出盒子」清理残留进程，再重新启动。">
+                        <span
+                          role="img"
+                          aria-label="退出盒子说明"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            color: 'var(--hs-text-muted)',
+                            cursor: 'help',
+                            padding: '0 2px',
+                          }}
+                        >
+                          <Question size={13.5} />
+                        </span>
+                      </Tooltip>
+                    </Space>
+                    <Button
+                      size="small"
+                      loading={busyAction === 'align_window'}
+                      disabled={!connected || isRunning || Boolean(busyAction)}
+                      onClick={() => void handleAlignWindow()}
+                    >
+                      对齐 1080p
+                    </Button>
+                  </Space>
+
+                  {hsWindowMismatch && hsWindowSize && (
+                    <Alert
+                      showIcon
+                      type="warning"
+                      style={{ borderRadius: 8, padding: '5px 9px' }}
+                      message={`炉石窗口 ${hsWindowSize.width}×${hsWindowSize.height}，建议 1920×1080`}
+                      action={
+                        <Button
+                          size="small"
+                          loading={busyAction === 'align_window'}
+                          disabled={isRunning || Boolean(busyAction)}
+                          onClick={() => void handleAlignWindow()}
+                        >
+                          调整
+                        </Button>
+                      }
+                    />
+                  )}
+                </div>
+              ) : (
+                hsWindowMismatch &&
+                hsWindowSize && (
+                  <Alert
+                    showIcon
+                    type="warning"
+                    style={{ marginTop: 7, borderRadius: 8, padding: '5px 9px' }}
+                    message={`炉石窗口 ${hsWindowSize.width}×${hsWindowSize.height}，建议 1920×1080`}
+                    action={
                       <Button
                         size="small"
                         loading={busyAction === 'align_window'}
-                        disabled={!connected || isRunning || Boolean(busyAction)}
+                        disabled={isRunning || Boolean(busyAction)}
                         onClick={() => void handleAlignWindow()}
                       >
-                        对齐 1080p
+                        调整
                       </Button>
-                    </Space>
+                    }
+                  />
+                )
+              )}
+            </div>
 
-                    {hsWindowMismatch && hsWindowSize && (
-                      <Alert
-                        showIcon
-                        type="warning"
-                        style={{ borderRadius: 8, padding: '5px 9px' }}
-                        message={`炉石窗口 ${hsWindowSize.width}×${hsWindowSize.height}，建议 1920×1080`}
-                        action={
-                          <Button
-                            size="small"
-                            loading={busyAction === 'align_window'}
-                            disabled={isRunning || Boolean(busyAction)}
-                            onClick={() => void handleAlignWindow()}
-                          >
-                            调整
-                          </Button>
-                        }
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    {hsWindowMismatch && hsWindowSize && (
-                      <Alert
-                        showIcon
-                        type="warning"
-                        style={{ borderRadius: 8, padding: '5px 9px' }}
-                        message={`炉石窗口 ${hsWindowSize.width}×${hsWindowSize.height}，建议 1920×1080`}
-                        action={
-                          <Button
-                            size="small"
-                            loading={busyAction === 'align_window'}
-                            disabled={isRunning || Boolean(busyAction)}
-                            onClick={() => void handleAlignWindow()}
-                          >
-                            调整
-                          </Button>
-                        }
-                      />
-                    )}
-                    <div style={{ fontSize: 11, color: 'var(--hs-text-muted)', lineHeight: 1.4 }}>
-                      {isWin
-                        ? 'HSReplay 公开胜率 + 曲线协同；对局实测仅支持网易炉石盒子'
-                        : 'macOS 使用 HSReplay 公开胜率 + 曲线协同选牌'}
-                    </div>
-                  </>
-                )}
+            {/* 2. 实测执行范围（高亮单选卡片） */}
+            <div>
+              <div className="hs-config-step-label">
+                <span>2. 实测执行范围</span>
               </div>
-
-              {/* 2. 实测执行范围 */}
-              <div
-                style={{
-                  padding: '8px 11px',
-                  borderRadius: 10,
-                  background: 'var(--hs-card-elevated)',
-                  border: '1px solid var(--hs-shell-ring)',
-                  minWidth: 0,
-                }}
-              >
-                <div style={{ fontSize: 11.5, color: 'var(--hs-text-secondary)', marginBottom: 5 }}>
-                  实测执行范围
-                </div>
-                <Segmented
-                  size="small"
-                  block
+              <div className="hs-radio-card-grid" role="radiogroup" aria-label="实测执行范围">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!effectiveAutoBattle}
                   disabled={isRunning}
-                  value={effectiveAutoBattle ? 'full' : 'draft_only'}
-                  onChange={(val) => {
-                    if (val === 'full' && !canAutoBattle) return;
-                    void handleUpdateConfig({ auto_battle: val === 'full', combat_strategy: 'hsbox' });
-                  }}
-                  options={scopeOptions}
-                />
-                {!canAutoBattle && (
-                  <div style={{ marginTop: 4, fontSize: 11, color: 'var(--hs-text-muted)' }}>
-                    {isWin ? '对局实测仅支持网易炉石盒子' : '对局实测仅支持 Windows 端网易炉石盒子'}
-                  </div>
-                )}
-              </div>
-
-              {/* 3. 目标竞技场模式 */}
-              <div
-                style={{
-                  padding: '8px 11px',
-                  borderRadius: 10,
-                  background: 'var(--hs-card-elevated)',
-                  border: '1px solid var(--hs-shell-ring)',
-                  minWidth: 0,
-                }}
-              >
-                <div style={{ fontSize: 11.5, color: 'var(--hs-text-secondary)', marginBottom: 5 }}>
-                  目标竞技场模式
-                </div>
-                <Segmented
-                  size="small"
-                  block
-                  disabled={isRunning}
-                  value={effectiveArenaMode}
-                  onChange={(val) => {
-                    if (val === 'underground' && !undergroundEnabled) return;
-                    void handleUpdateConfig({ arena_mode: val as ArenaMode });
-                  }}
-                  options={arenaModeOptions}
-                />
-              </div>
-
-              {/* 4. 入场通票与金币安全开关 */}
-              <div
-                style={{
-                  padding: '8px 11px',
-                  borderRadius: 10,
-                  background: 'var(--hs-card-elevated)',
-                  border: '1px solid var(--hs-shell-ring)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                  }}
+                  className={`hs-radio-card${!effectiveAutoBattle ? ' is-selected' : ''}`}
+                  onClick={() => selectScope(false)}
                 >
+                  <div className="hs-radio-card-top">
+                    <span className="hs-radio-card-title">仅选牌实测 (30张)</span>
+                    <span className="hs-radio-card-check">
+                      {!effectiveAutoBattle ? (
+                        <CheckCircle size={16} weight="fill" />
+                      ) : (
+                        <Circle size={16} />
+                      )}
+                    </span>
+                  </div>
+                  <span className="hs-radio-card-sub">选满停在备战页</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveAutoBattle}
+                  disabled={isRunning || !canAutoBattle}
+                  className={`hs-radio-card${effectiveAutoBattle ? ' is-selected' : ''}`}
+                  onClick={() => selectScope(true)}
+                >
+                  <div className="hs-radio-card-top">
+                    <span className="hs-radio-card-title">选牌 + 对局实测</span>
+                    <span className="hs-radio-card-check">
+                      {effectiveAutoBattle ? (
+                        <CheckCircle size={16} weight="fill" />
+                      ) : (
+                        <Circle size={16} />
+                      )}
+                    </span>
+                  </div>
+                  <span className="hs-radio-card-sub">
+                    {canAutoBattle
+                      ? '选牌后由盒子 DOM 接管对局'
+                      : '仅支持 Win 盒子'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* 3. 竞技场模式（紧凑单行胶囊） */}
+            <div className="hs-inline-mode-row" role="radiogroup" aria-label="目标竞技场模式">
+              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--hs-text-secondary)' }}>
+                3. 竞技场模式
+              </span>
+              <Space size={6} wrap>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveArenaMode === 'normal'}
+                  disabled={isRunning}
+                  className={`hs-mode-chip${effectiveArenaMode === 'normal' ? ' is-selected' : ''}`}
+                  onClick={() => selectArenaMode('normal')}
+                >
+                  {effectiveArenaMode === 'normal' && <Check size={12} weight="bold" />}
+                  <span>普通竞技场</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveArenaMode === 'underground'}
+                  disabled={isRunning || !undergroundEnabled}
+                  className={`hs-mode-chip${effectiveArenaMode === 'underground' ? ' is-selected' : ''}`}
+                  onClick={() => selectArenaMode('underground')}
+                >
+                  {effectiveArenaMode === 'underground' && <Check size={12} weight="bold" />}
+                  <span>{undergroundEnabled ? '地下竞技场' : '地下 · 暂未开放'}</span>
+                </button>
+              </Space>
+            </div>
+
+            {/* 4. 自动入场与安全开关 */}
+            <div>
+              <div className="hs-config-step-label">
+                <span>4. 自动入场与安全开关</span>
+              </div>
+              <div className="hs-safety-switch-box">
+                <div className={`hs-safety-switch-row${cfg.auto_new_ticket ? ' is-enabled' : ''}`}>
                   <Space size={7} style={{ minWidth: 0 }}>
                     <Ticket size={15} weight="duotone" style={{ color: '#f59e0b', flexShrink: 0 }} />
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 12, fontWeight: 600 }}>使用旅店通票入场</div>
-                      <div style={{ fontSize: 11, color: 'var(--hs-text-muted)' }}>
-                        {cfg.auto_new_ticket ? '有通票时自动消耗入场；0 票暂停' : '默认关闭，遇到入场页暂停'}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, fontWeight: 600 }}>使用旅店通票入场</span>
+                        <span className={`hs-state-pill${cfg.auto_new_ticket ? ' is-on' : ''}`}>
+                          {cfg.auto_new_ticket ? '已开启' : '已关闭'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--hs-text-muted)', marginTop: 1 }}>
+                        {cfg.auto_new_ticket
+                          ? '有通票时消耗入场；0 票安全暂停'
+                          : '遇到入场页暂停，防止误扣通票'}
                       </div>
                     </div>
                   </Space>
@@ -949,6 +1019,8 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                     size="small"
                     disabled={isRunning}
                     checked={cfg.auto_new_ticket}
+                    checkedChildren="开"
+                    unCheckedChildren="关"
                     onChange={(checked) =>
                       void handleUpdateConfig({
                         auto_new_ticket: checked,
@@ -958,31 +1030,29 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                   />
                 </div>
 
-                <div
-                  style={{
-                    borderTop: '1px solid var(--hs-shell-ring)',
-                    paddingTop: 8,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                  }}
-                >
+                <div className={`hs-safety-switch-row${goldEntryActive ? ' is-enabled' : ''}`}>
                   <Space size={7} style={{ minWidth: 0 }}>
                     <Ticket size={15} weight="duotone" style={{ color: '#eab308', flexShrink: 0 }} />
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 12, fontWeight: 600 }}>使用金币兑换通票</div>
-                      <div style={{ fontSize: 11, color: 'var(--hs-text-muted)' }}>
-                        {cfg.auto_buy_ticket_gold
-                          ? `0 票用 ${effectiveArenaMode === 'underground' ? '300/150' : '150'} 金币购票（严禁符文石）`
-                          : `默认关闭（绝不触碰符文石/现金）`}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, fontWeight: 600 }}>使用金币兑换通票</span>
+                        <span className={`hs-state-pill${goldEntryActive ? ' is-on' : ''}`}>
+                          {goldEntryActive ? '已开启' : '已关闭'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--hs-text-muted)', marginTop: 1 }}>
+                        {goldEntryActive
+                          ? `0 票用 ${effectiveArenaMode === 'underground' ? '300/150' : '150'} 金币购票 · 严禁符文石`
+                          : `${effectiveArenaMode === 'underground' ? '300/150' : '150'} 金币购票 · 严禁触碰符文石`}
                       </div>
                     </div>
                   </Space>
                   <Switch
                     size="small"
                     disabled={isRunning}
-                    checked={Boolean(cfg.auto_new_ticket && cfg.auto_buy_ticket_gold)}
+                    checked={goldEntryActive}
+                    checkedChildren="开"
+                    unCheckedChildren="关"
                     onChange={(checked) =>
                       void handleUpdateConfig(
                         checked
@@ -1138,9 +1208,15 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
                   <div className="hs-eyebrow">
-                    {effectiveDraftSource === 'hsbox' ? '炉石盒子数据源' : 'HSReplay 公开库'}
+                    {effectiveDraftSource === 'hsbox'
+                      ? '炉石盒子数据源'
+                      : effectiveDraftSource === 'fusion'
+                        ? '多源融合公开库'
+                        : effectiveDraftSource === 'firestone'
+                          ? 'Firestone 公开库'
+                          : 'HSReplay 公开库'}
                   </div>
-                  <Tooltip title="立即重新拉取最新竞技场单卡胜率与传说组合包映射">
+                  <Tooltip title="立即重新拉取最新 Firestone + HSReplay 竞技场单卡胜率与传说组合包映射">
                     <Button
                       type="text"
                       size="small"
@@ -1160,22 +1236,34 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                       : status.box_status?.running
                         ? '盒子已运行（未开 DOM）'
                         : '炉石盒子未启动'
-                    : pubStats?.loaded
-                      ? `${pubStats.card_count} 卡 · ${pubStats.package_count} 包`
-                      : pubStats?.warming
-                        ? '拉取公开胜率中…'
-                        : '本地启发式就绪'}
+                    : effectiveDraftSource === 'fusion'
+                      ? pubStats?.sources?.firestone?.loaded && pubStats?.sources?.hsreplay?.loaded
+                        ? `火石 ${pubStats.sources.firestone.card_count} · HSR ${pubStats.sources.hsreplay.card_count}`
+                        : pubStats?.loaded
+                          ? `${pubStats.card_count} 卡 · ${pubStats.package_count} 包`
+                          : pubStats?.warming
+                            ? '拉取双源胜率中…'
+                            : '本地启发式就绪'
+                      : pubStats?.loaded
+                        ? `${pubStats.card_count} 卡${pubStats.package_count ? ` · ${pubStats.package_count} 包` : ''}`
+                        : pubStats?.warming
+                          ? '拉取公开胜率中…'
+                          : '本地启发式就绪'}
                 </div>
                 <div className="hs-telemetry-sub">
                   {effectiveDraftSource === 'hsbox'
                     ? pubStats?.loaded
-                      ? `胜率库 ${pubStats.card_count} 卡 · 对战盒子 DOM`
-                      : '对局直读网易炉石盒子 DOM'
-                    : pubStats?.loaded
-                      ? `${pubStats.source === 'network' ? '实时公开接口' : '24h 缓存'}${
-                          pubStats.meta_period_id ? ` · 赛季 #${pubStats.meta_period_id}` : ''
-                        }`
-                      : '无网时回退本地 cards.json'}
+                      ? `参考胜率库 ${pubStats.card_count} 卡 · 盒子 DOM`
+                      : '直读网易炉石盒子 DOM'
+                    : effectiveDraftSource === 'fusion'
+                      ? pubStats?.loaded
+                        ? `${pubStats.data_window_label || 'Firestone + HSReplay 加权（不含盒子）'}`
+                        : '无网时回退本地 cards.json'
+                      : pubStats?.loaded
+                        ? `${pubStats.data_window_label || (pubStats.source === 'network' ? '实时公开接口' : '本地缓存')}${
+                            pubStats.meta_period_id ? ` · 赛季 #${pubStats.meta_period_id}` : ''
+                          }`
+                        : '无网时回退本地 cards.json'}
                 </div>
               </div>
             </div>
@@ -1207,7 +1295,15 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                     color={lastDecision.degraded ? 'warning' : 'success'}
                     style={{ margin: 0, fontSize: 10.5 }}
                   >
-                    {lastDecision.degraded ? '启发式兜底' : '公开胜率 + 曲线协同'}
+                    {lastDecision.degraded
+                      ? '启发式兜底'
+                      : lastDecision.provider_id === 'hsbox_dom'
+                        ? '网易盒子 DOM'
+                        : lastDecision.provider_id === 'firestone_public'
+                          ? 'Firestone + 曲线协同'
+                          : lastDecision.provider_id === 'arena_fusion'
+                            ? '多源加权（火石+HSR）'
+                            : 'HSReplay + 曲线协同'}
                   </Tag>
                 )}
                 {boardTab === 'tiers' && pubStats?.updated_at && (
@@ -1349,6 +1445,40 @@ export const ArenaCockpitPanel: React.FC<ArenaCockpitPanelProps> = ({
                             <Text strong style={{ fontSize: 13 }} ellipsis={{ tooltip: ev.name_zh }}>
                               {ev.name_zh}
                             </Text>
+
+                            {Array.isArray(ev.source_scores) && ev.source_scores.length > 0 && (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                {ev.source_scores.map((src) => (
+                                  <Tag
+                                    key={src.key}
+                                    bordered={false}
+                                    color={
+                                      src.key === 'firestone'
+                                        ? 'orange'
+                                        : src.key === 'hsreplay'
+                                          ? 'blue'
+                                          : src.key === 'hsbox'
+                                            ? 'green'
+                                            : 'default'
+                                    }
+                                    style={{
+                                      margin: 0,
+                                      fontSize: 10.5,
+                                      lineHeight: '17px',
+                                      opacity: src.active === false ? 0.72 : 1,
+                                    }}
+                                  >
+                                    {src.short_label}{' '}
+                                    <strong>
+                                      {src.metric === 'pick_rate'
+                                        ? `${src.score.toFixed(1)}%`
+                                        : src.score.toFixed(1)}
+                                    </strong>
+                                    {src.active === false ? ' 参考' : ''}
+                                  </Tag>
+                                ))}
+                              </div>
+                            )}
 
                             <div
                               style={{

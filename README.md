@@ -44,7 +44,7 @@
 - **同种子镜像配对评测与端到端实测验证**：在离线侧严格隔离随机发牌种子，支持 52 套标准卡组池抽样评测与指定单卡组定向评测，在相同随机种子下先后手镜像对弈（40–500 局），输出胜率净变化（`pp`）、McNemar `p` 值、先/后手分项指标与学习曲线；在客户端实测侧，借助只读决策浮窗与自动化评测执行通道验证不同权重（`.pt` / `.pt2`）与外部策略在真实环境中的决策质量、定位规则边界偏差并沉淀诊断日志。
 - **训练数据采集与参考策略对照（可选外部盒子 DOM 适配器）**：在 Windows 端可选接入网易炉石盒子 DOM 通道，用于**采集高质量参考决策轨迹以反哺模型训练（离线轨迹学习 / 行为克隆教师信号）**，并在统一评测界面下作为参考基线评估自研/微调模型与参考策略的决策差距。
 - **模型工程化与零源码便携推理包（`.pt2`）**：内置 PyTorch 2 `torch.export` 导出与数值一致性校验工具（`scripts/export_portable_model.py`），支持将修改过 Python 网络层的实验模型导出为脱离源码的便携计算图（`.pt2`）；同时支持隔离导入社区 `HearthPilot` 实验分支（`.zip` / Git 仓库），保留内置官方基座互不覆盖。
-- **竞技场实验工作台（Arena 选牌统计评分与评测浮窗）**：参考 [`HdtArenaHelper`](https://github.com/dokson/HdtArenaHelper) 的加权评分思路，实现了基于公开统计数据（HSReplay）的 **Bayesian 胜率收缩、L2 岭回归参数拟合（`fit_ridge.py`）、法力曲线修正、协同加成与传说组合包（1+3）评分模型**；提供像素级对齐选牌槽位的跨平台只读选牌评测浮窗与 `Arena.log` 构筑进度/费用曲线实时同步，并在 Windows 端支持可选外部适配器选牌数据对照实验（内置旅店通票与金币安全闸门，严禁触碰符文石）。
+- **竞技场实验工作台（多数据源加权选牌算法与评测浮窗）**：参考 [`Firestone`](https://github.com/Zero-to-Heroes/firestone)、[`HdtArenaHelper`](https://github.com/dokson/HdtArenaHelper) 与 [`Arena-Tracker`](https://github.com/supertriodo/Arena-Tracker) 的架构思路，实现了支持四源切换的竞技场评分引擎——默认 **多数据源加权** 仅融合 **Firestone（普通/地下独立池、孤立去偏、6+ 胜选率）+ HSReplay（含 1+3 传说包整包实测胜率）**（严格不含盒子），并完整结合 **留一法经验贝叶斯收缩、稳健 MAD Logistic 标准化、23 维 L2 岭回归兜底、分职业法力曲线、五类双向协同与职业供给衰减废牌模型**；提供像素级对齐选牌槽位的跨平台评测浮窗（同步展示加权总分与各数据源分项分）、三方分歧审计日志，以及 Windows 端可选的外部适配器对局与对照实验（内置旅店通票与金币安全闸门，严禁触碰符文石；详见 [《竞技场多数据源加权选牌算法说明》](docs/ARENA_DRAFT_ALGORITHM.md)）。
 - **MIT 开放策略评测协议（`hpc-protocol`）**：面向不熟悉 PyTorch 或 `.NET` 的算法学习者，提供轻量级模板仓 [`packages/hpc-strategy-template`](packages/hpc-strategy-template)（MIT 协议）。开发者可以用纯 Python 规则搜索、蒙特卡洛树搜索、强化学习或大模型 HTTP 接口实现 `StrategyProvider.decide(obs) -> DecisionTrace`，并直接接入 `eval_sim.py` 与评测客户端开展横向策略基准测试。
 - **跨平台桌面工程与无端口 IPC 架构**：展示 Electron 34 + React 18 + Ant Design 5 与 Python 3.12 / `.NET 10` 混合运行时集成的最佳实践——桌面壳与后端通过标准输入输出（stdio NDJSON JSON-RPC）通信，不监听任何本地网络端口；内建 `render-guard.cjs` 渲染进程崩溃诊断与软件渲染回退，以及基于 Python 内置 `sqlite3` 的原子并发配置持久化。
 - **只读日志解析与离线回放研究（搬运重构自上游 `hslegend-arriver`）**：保留并重构了源于社区开源项目的 `Power.log` / `Decks.log` 增量状态机解析器与只读辅助视图，可用于离线对局日志回放（`scripts/replay_pilot.py`）、复杂规则状态追踪研究（如发现、抉择、时间线重置 `RESET_GAME` 等事件解析）及跨平台视口几何学习。
@@ -125,13 +125,22 @@ uv run python -m hpc_operator.guardian.selfcheck
 
 👉 **[《自定义模型与 HearthPilot 实验分支接入指南》](docs/CUSTOM_MODELS.md)**
 
-### 4. 竞技场实验工作台（选牌统计评分与只读浮窗）
+### 4. 竞技场实验工作台（多数据源加权选牌与浮窗对照）
 
 在桌面端 **「AI 实测台 → 竞技场」** 中可以开展竞技场选牌评分算法与跨平台浮窗几何实验：
 
+<<<<<<< HEAD
 - **公开统计评分引擎（`hpc_strategies.arena`）**：基于 HSReplay 当期竞技场公开接口与本地 24h 缓存，结合 Bayesian 胜率收缩、L2 岭回归校准（`fit_ridge.py`）、法力曲线修正、种族/机制协同与首抓传说组合包（1+3）均分进行综合排序；无网络时自动回退至本地 `cards.json` 启发式评分。
 - **跨平台只读选牌浮窗**：通过 `Arena.log` 增量解析实时同步已选套牌列表与费用曲线，在英雄三选一、首抓传说包与常规卡牌三选一界面渲染像素对齐的评分铭牌（不触碰鼠标，macOS 与 Windows 通用）。
 - **Windows 外部适配器数据采集与对照实验**：在 Windows 端可选接入网易炉石盒子 DOM 通道读取选牌与对局参考建议，用于**采集高质量参考决策作为后续训练数据并作为模型评测对照基线**，同时验证选牌到对局阶段的完整状态机衔接（配备默认关闭的旅店通票/金币安全闸门，绝不触碰符文石）。
+=======
+- **多数据源加权评分引擎（`hpc_strategies.arena`）**：支持在 **多数据源加权（默认，仅融合 Firestone + HSReplay，严格不含盒子）**、**Firestone 公开数据**、**HSReplay 公开数据** 与 **网易炉石盒子（仅 Windows）** 四种数据源间一键切换；底层先在各源内独立执行重印合并、留一法经验贝叶斯收缩、稳健 MAD Logistic 标准化与 23 维岭回归离线兜底，再按样本饱和度与模式先验权重融合（叠加 Firestone 孤立去偏与 6+ 胜选率微调），最后统一施加分职业 7 档曲线、随从比例护栏、武器/地标拥挤惩罚、五类双向协同、结构性废牌惩罚与 1+3 传说包整包胜率评分。完整数学公式、消融数据与审计日志说明请参阅：
+
+👉 **[《竞技场多数据源加权选牌算法说明》](docs/ARENA_DRAFT_ALGORITHM.md)**
+
+- **跨平台低延迟选牌浮窗与三方分歧审计**：通过 `Arena.log` 增量解析实时同步已选套牌与费用曲线，在英雄三选一、首抓传说包与常规卡牌三选一界面渲染像素对齐的评分铭牌（同时展示加权总分与各源分项分），并自动将每抓的 Firestone / HSReplay / 网易盒子评分与分歧记录到 `logs/arena_draft_*.jsonl`。
+- **Windows 外部适配器对局衔接**：在 Windows 端选牌源与对局托管解耦（支持「多数据源加权选牌 + 网易炉石盒子 DOM 对局」），并配备默认关闭的旅店通票/金币安全闸门（绝不触碰符文石）。
+>>>>>>> 6dff46d (feat(arena,operator,ui): add Firestone+HSReplay multi-source Arena fusion, low-latency overlay, audit logs, and resilience fixes)
 
 ### 5. 编写自己的研究策略（开放 SDK · MIT 协议）
 
@@ -183,7 +192,7 @@ HearthPilot-Client/
 ├── LICENSE                            # AGPL-3.0 整体开源协议
 ├── pyproject.toml / uv.lock           # uv Workspace（Python 3.12）统一依赖配置
 ├── assets/                            # 图标与系统架构图
-├── docs/                              # 专题文档（CUSTOM_MODELS.md 自定义模型与实验分支指南）
+├── docs/                              # 专题文档（CUSTOM_MODELS.md / ARENA_DRAFT_ALGORITHM.md）
 ├── patches/HearthPilot/               # 针对 HearthPilot submodule 的有序 *.patch 补丁队列
 │
 ├── desktop/                           # 桌面宿主与无端口模块化后端

@@ -21,7 +21,7 @@ from hpc_operator.perception.arena_log import ArenaLogTracker, read_arena_deck_f
 from hpc_operator.perception.arena_vision import ArenaVisionPerceiver
 from hpc_operator.perception.card_catalog import class_label, default_catalog
 from hpc_operator.runtime import sdk_host
-from hpc_strategies.arena import default_arena_stats_feed
+from hpc_strategies.arena import default_arena_stats_feed, default_firestone_arena_feed
 
 from . import resident, settings, state
 
@@ -29,12 +29,14 @@ UNDERGROUND_ENABLED: bool = False
 
 DEFAULT_ARENA_CONFIG: dict[str, Any] = {
     "arena_mode": "normal",  # "normal" | "underground" (underground disabled for now)
-    "draft_source": "hsreplay",  # Windows defaults to "hsbox", macOS defaults to "hsreplay"
+    "draft_source": "fusion",  # "fusion" (default: Firestone + HSReplay, excludes HSBox) | "firestone" | "hsreplay" | "hsbox"
     "auto_battle": False,
     "auto_new_ticket": False,
     "auto_buy_ticket_gold": False,
     "combat_strategy": "hsbox",
 }
+
+VALID_DRAFT_SOURCES: tuple[str, ...] = ("fusion", "firestone", "hsreplay", "hsbox")
 
 BUILTIN_ARENA_COMBAT_STRATEGIES: tuple[dict[str, str], ...] = (
     {"key": "hsbox", "label": "网易炉石盒子 DOM"},
@@ -263,23 +265,35 @@ def arena_capabilities() -> dict[str, bool]:
 
 
 def draft_source_options() -> list[dict[str, Any]]:
-    """Return Arena draft data source options (`hsbox` default on Windows, `hsreplay` on all platforms)."""
+    """Return Arena draft data source options (`fusion` default on all platforms; `hsbox` Windows-only)."""
     is_win = sys.platform == "win32"
     return [
+        {
+            "key": "fusion",
+            "label": "多数据源加权",
+            "disabled": False,
+            "hint": "融合 Firestone（区分普通/地下模式）+ HSReplay（含 1+3 传说包实测胜率）标准化加权评分，不含网易盒子",
+        },
+        {
+            "key": "firestone",
+            "label": "Firestone 公开数据",
+            "disabled": False,
+            "hint": "仅使用 Firestone 公开竞技场胜率（区分普通/地下模式，支持高胜选率与孤立胜率去偏）",
+        },
         {
             "key": "hsreplay",
             "label": "HSReplay 公开数据",
             "disabled": False,
-            "hint": "基于 HSReplay 公开胜率接口与曲线协同评分（支持选牌实测与只读选牌助手，对局实测仅支持网易炉石盒子）",
+            "hint": "仅使用 HSReplay 公开单卡胜率与 1+3 传说组合包整包胜率",
         },
         {
             "key": "hsbox",
             "label": "网易炉石盒子" if is_win else "网易炉石盒子（仅 Windows）",
             "disabled": not is_win,
             "hint": (
-                "支持选牌实测与网易炉石盒子 DOM 对局实测（局内复用天梯盒子 DOM 策略读取）"
+                "直读网易炉石盒子 DOM 选牌推荐（不参与多数据源加权）"
                 if is_win
-                else "对局实测与网易炉石盒子仅支持 Windows"
+                else "网易炉石盒子仅支持 Windows"
             ),
         },
     ]
@@ -302,15 +316,16 @@ def _sanitize_arena_config(raw: Any) -> dict[str, Any]:
     else:
         arena_mode = "normal"
 
-    default_source = "hsbox" if caps["hsbox_draft_enabled"] else "hsreplay"
-    source_raw = str(src.get("draft_source") or default_source).strip().lower()
-    if caps["hsbox_draft_enabled"] and source_raw == "hsbox":
-        draft_source = "hsbox"
+    source_raw = str(src.get("draft_source") or DEFAULT_ARENA_CONFIG["draft_source"]).strip().lower()
+    if source_raw == "hsbox":
+        draft_source = "hsbox" if caps["hsbox_draft_enabled"] else "fusion"
+    elif source_raw in ("fusion", "firestone", "hsreplay"):
+        draft_source = source_raw
     else:
-        draft_source = "hsreplay"
+        draft_source = "fusion"
 
     raw_auto_battle = state.as_bool(src.get("auto_battle", DEFAULT_ARENA_CONFIG["auto_battle"]))
-    auto_battle = raw_auto_battle if (caps["auto_battle_enabled"] and draft_source == "hsbox") else False
+    auto_battle = raw_auto_battle if caps["auto_battle_enabled"] else False
     auto_new_ticket = state.as_bool(src.get("auto_new_ticket", DEFAULT_ARENA_CONFIG["auto_new_ticket"]))
     auto_buy_ticket_gold = (
         state.as_bool(src.get("auto_buy_ticket_gold", DEFAULT_ARENA_CONFIG["auto_buy_ticket_gold"]))
@@ -339,11 +354,20 @@ def is_arena_busy() -> bool:
         return bool(_ARENA_STARTING or (_ARENA_THREAD is not None and _ARENA_THREAD.is_alive()))
 
 
-def _ensure_stats_warmed_async() -> None:
+def _ensure_stats_warmed_async(arena_mode: Optional[str] = None) -> None:
     global _STATS_WARMING
-    feed = default_arena_stats_feed()
-    cached = feed.snapshot(allow_network=False)
-    if cached is not None and feed.is_fresh(cached):
+    if not arena_mode:
+        try:
+            arena_mode = str(load_arena_config().get("arena_mode") or "normal")
+        except Exception:
+            arena_mode = "normal"
+    hsr_feed = default_arena_stats_feed()
+    fs_feed = default_firestone_arena_feed()
+    hsr_cached = hsr_feed.snapshot(allow_network=False)
+    fs_cached = fs_feed.snapshot(arena_mode=arena_mode, allow_network=False)
+    need_hsr = hsr_cached is None or not hsr_feed.is_fresh(hsr_cached)
+    need_fs = fs_cached is None or not fs_feed.is_fresh(fs_cached)
+    if not need_hsr and not need_fs:
         return
     with _STATS_WARMING_LOCK:
         if _STATS_WARMING:
@@ -353,14 +377,66 @@ def _ensure_stats_warmed_async() -> None:
     def _worker() -> None:
         global _STATS_WARMING
         try:
-            feed.snapshot(allow_network=True)
-        except Exception:
-            pass
+            if need_fs:
+                try:
+                    fs_feed.snapshot(arena_mode=arena_mode, allow_network=True)
+                except Exception:
+                    pass
+            if need_hsr:
+                try:
+                    hsr_feed.snapshot(allow_network=True)
+                except Exception:
+                    pass
         finally:
             with _STATS_WARMING_LOCK:
                 _STATS_WARMING = False
 
     threading.Thread(target=_worker, name="hs-arena-stats-warm", daemon=True).start()
+
+
+def _combined_public_stats_dict(
+    *,
+    arena_mode: str = "normal",
+    draft_source: str = "fusion",
+    warming: bool = False,
+) -> dict[str, Any]:
+    hsr_info = default_arena_stats_feed().status_dict(allow_network=False)
+    fs_info = default_firestone_arena_feed().status_dict(arena_mode=arena_mode, allow_network=False)
+
+    if draft_source == "hsreplay":
+        base = dict(hsr_info)
+    elif draft_source == "firestone":
+        base = dict(fs_info if (fs_info.get("loaded") or not hsr_info.get("loaded")) else hsr_info)
+    else:
+        # "fusion" (default) or "hsbox" reference summary: combine Firestone + HSReplay status
+        if fs_info.get("loaded") and hsr_info.get("loaded"):
+            base = dict(fs_info)
+            base["loaded"] = True
+            base["source"] = "fusion"
+            base["card_count"] = max(int(fs_info.get("card_count") or 0), int(hsr_info.get("card_count") or 0))
+            base["package_count"] = int(hsr_info.get("package_count") or 0)
+            base["meta_period_id"] = hsr_info.get("meta_period_id")
+            base["data_source_label"] = "Firestone + HSReplay 双源加权"
+            fs_win = str(fs_info.get("data_window_label") or "").strip()
+            hsr_win = str(hsr_info.get("data_window_label") or "").strip()
+            base["data_window_label"] = " · ".join(p for p in (f"火石 {fs_win}" if fs_win else "", f"HSR {hsr_win}" if hsr_win else "") if p)
+            if not base.get("class_tiers"):
+                base["class_tiers"] = list(hsr_info.get("class_tiers") or ())
+        elif fs_info.get("loaded"):
+            base = dict(fs_info)
+            if not base.get("package_count"):
+                base["package_count"] = int(hsr_info.get("package_count") or 0)
+        elif hsr_info.get("loaded"):
+            base = dict(hsr_info)
+        else:
+            base = dict(fs_info)
+
+    base["sources"] = {
+        "firestone": fs_info,
+        "hsreplay": hsr_info,
+    }
+    base["warming"] = bool(warming and not base.get("loaded"))
+    return base
 
 
 def arena_brief_snapshot() -> dict[str, Any]:
@@ -424,6 +500,7 @@ def arena_brief_snapshot() -> dict[str, Any]:
                     "package_cards": list(ev.get("package_cards") or ()),
                     "cost": ev.get("cost"),
                     "source": ev.get("source") or "public_stats",
+                    "source_scores": list(ev.get("source_scores") or ()),
                     "win_rate_metric": ev.get("win_rate_metric") or "drawn",
                     "data_source_note": ev.get("data_source_note") or "",
                 }
@@ -471,8 +548,9 @@ def arena_brief_snapshot() -> dict[str, Any]:
 
 def api_arena_status() -> dict[str, Any]:
     """Return full Arena cockpit snapshot (`/api/arena/status`)."""
+    full_cfg = state.load_config()
+    cfg = load_arena_config(full_cfg)
     _ensure_stats_warmed_async()
-    feed = default_arena_stats_feed()
     with _ARENA_LOCK:
         runner = _ARENA_RUNNER
         running = bool(_ARENA_THREAD is not None and _ARENA_THREAD.is_alive())
@@ -481,15 +559,16 @@ def api_arena_status() -> dict[str, Any]:
         last_err = _ARENA_LAST_ERROR
         warming = _STATS_WARMING
 
-    full_cfg = state.load_config()
-    cfg = load_arena_config(full_cfg)
     live_snap = (
         runner.snapshot()
         if (running and runner is not None)
         else _passive_arena_log_snapshot(full_cfg, cfg, last_snap)
     )
-    pub_stats = feed.status_dict(allow_network=False)
-    pub_stats["warming"] = bool(warming and not pub_stats.get("loaded"))
+    pub_stats = _combined_public_stats_dict(
+        arena_mode=cfg["arena_mode"],
+        draft_source=cfg["draft_source"],
+        warming=warming,
+    )
     return {
         "ok": True,
         "running": running,
@@ -525,28 +604,54 @@ def api_arena_save_config(body: Optional[dict[str, Any]] = None) -> dict[str, An
 
 
 def api_arena_refresh_stats(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """Force-refresh HSReplay public Arena stats and update local cache (`/api/arena/stats/refresh`)."""
+    """Force-refresh Firestone + HSReplay public Arena stats and update local cache (`/api/arena/stats/refresh`)."""
     del body
-    feed = default_arena_stats_feed()
+    cfg = load_arena_config()
+    arena_mode = cfg["arena_mode"]
+    hsr_feed = default_arena_stats_feed()
+    fs_feed = default_firestone_arena_feed()
+
+    parts: list[str] = []
+    errors: list[str] = []
     try:
-        snap = feed.refresh(force=True)
-        state.log(
-            "SYS",
-            f"[竞技场] 已刷新公开竞技场胜率库：{len(snap.pool_card_ids)} 张当期卡牌、{len(snap.legendary_packages)} 组传说组合包。",
-        )
+        fs_snap = fs_feed.refresh(arena_mode=arena_mode, force=True)
+        parts.append(f"Firestone {len(fs_snap.pool_card_ids)} 卡")
+    except Exception as exc:
+        errors.append(f"Firestone: {exc}")
+
+    try:
+        hsr_snap = hsr_feed.refresh(force=True)
+        parts.append(f"HSReplay {len(hsr_snap.pool_card_ids)} 卡/{len(hsr_snap.legendary_packages)} 包")
+    except Exception as exc:
+        errors.append(f"HSReplay: {exc}")
+
+    pub_stats = _combined_public_stats_dict(
+        arena_mode=arena_mode,
+        draft_source=cfg["draft_source"],
+        warming=False,
+    )
+    if parts:
+        summary = " + ".join(parts)
+        if errors:
+            state.log("WARN", f"[竞技场] 已部分刷新公开胜率库：{summary}（失败：{'; '.join(errors)}）")
+            return {
+                "ok": True,
+                "public_stats": pub_stats,
+                "message": f"已部分刷新公开胜率库（{summary}）",
+            }
+        state.log("SYS", f"[竞技场] 已刷新双源公开竞技场胜率库：{summary}。")
         return {
             "ok": True,
-            "public_stats": feed.status_dict(allow_network=False),
-            "message": f"已刷新公开胜率库（{len(snap.pool_card_ids)} 张卡牌 / {len(snap.legendary_packages)} 组传说包）",
+            "public_stats": pub_stats,
+            "message": f"已刷新公开胜率库（{summary}）",
         }
-    except Exception as exc:
-        err_msg = f"刷新公开竞技场数据失败：{exc}"
-        state.log("WARN", f"[竞技场] {err_msg}")
-        return {
-            "ok": False,
-            "error": err_msg,
-            "public_stats": feed.status_dict(allow_network=False),
-        }
+    err_msg = f"刷新公开竞技场数据失败：{'; '.join(errors)}"
+    state.log("WARN", f"[竞技场] {err_msg}")
+    return {
+        "ok": False,
+        "error": err_msg,
+        "public_stats": pub_stats,
+    }
 
 
 def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -590,7 +695,7 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             return {"ok": False, "error": "地下竞技场暂不开放，当前仅支持普通竞技场。"}
         req_source = str(payload.get("draft_source") or "").strip().lower()
         if req_source == "hsbox" and not caps["hsbox_draft_enabled"]:
-            return {"ok": False, "error": "macOS 端仅支持 HSReplay 公开数据，网易炉石盒子仅支持 Windows。"}
+            return {"ok": False, "error": "macOS 端不支持网易炉石盒子，请改用多数据源加权、Firestone 或 HSReplay 公开数据。"}
         if not advising_only and "auto_battle" in payload and state.as_bool(payload.get("auto_battle")):
             if not caps["auto_battle_enabled"]:
                 return {"ok": False, "error": "竞技场对局实测仅支持 Windows 端网易炉石盒子，当前仅支持选牌实测与只读选牌助手。"}
@@ -598,9 +703,6 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         # Start options are session-local. Only /arena/config can grant ticket consent.
         cfg = state.load_config()
         saved = load_arena_config(cfg)
-        eff_source = req_source if req_source in ("hsbox", "hsreplay") else saved["draft_source"]
-        if not advising_only and "auto_battle" in payload and state.as_bool(payload.get("auto_battle")) and eff_source != "hsbox":
-            return {"ok": False, "error": "竞技场对局实测仅支持「网易炉石盒子」，HSReplay 模式下仅支持选牌实测与只读选牌助手。"}
         arena_cfg = _sanitize_arena_config({**saved, **payload})
         if arena_cfg["auto_new_ticket"] and (
             not saved["auto_new_ticket"] or arena_cfg["arena_mode"] != saved["arena_mode"]
@@ -679,6 +781,9 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             except Exception:
                 pass
 
+        audit_stamp = time.strftime("%Y%m%d_%H%M%S")
+        audit_prefix = "arena_draft_advise" if advising_only else "arena_draft"
+        draft_audit_path = os.path.join(state.ROOT, "logs", f"{audit_prefix}_{audit_stamp}.jsonl")
         run_cfg = ArenaRunConfig(
             arena_mode=arena_cfg["arena_mode"],
             draft_source=str(arena_cfg["draft_source"]),
@@ -687,6 +792,7 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
             auto_buy_ticket_gold=bool(arena_cfg["auto_buy_ticket_gold"]),
             combat_strategy=str(arena_cfg["combat_strategy"]),
             advising_only=advising_only,
+            draft_audit_path=draft_audit_path,
             log_root=log_root if (log_root and os.path.isdir(log_root)) else "",
             player_name=name,
         )
@@ -746,11 +852,14 @@ def api_arena_start(body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
                     "arena_losses": int(snap.get("arena_losses") or 0),
                     "stopped_reason": str(snap.get("stopped_reason") or ""),
                 }
+                audit_note = ""
+                if int(snap.get("draft_audit_count") or 0) > 0 and snap.get("draft_audit_path"):
+                    audit_note = f"，多源选牌对照日志：{os.path.basename(str(snap['draft_audit_path']))}（{int(snap['draft_audit_count'])} 条）"
                 state.log(
                     "SYS",
                     f"[竞技场] 会话结束：选牌 {arena_summary['picks_made']} 次，"
                     f"对局 {arena_summary['games']} 场（胜 {arena_summary['wins']} 场，"
-                    f"当前轮次 {arena_summary['arena_wins']}胜{arena_summary['arena_losses']}负）。",
+                    f"当前轮次 {arena_summary['arena_wins']}胜{arena_summary['arena_losses']}负{audit_note}）。",
                 )
                 state.flush_battle_blocks()
                 try:

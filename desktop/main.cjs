@@ -468,6 +468,8 @@ function ensureSeededRuntimeWorkspace(seedDir) {
         'packages/hpc-operator/src/hpc_operator/perception/arena_vision.py',
         'packages/hpc-operator/src/hpc_operator/perception/card_catalog.py',
         'packages/hpc-strategies/src/hpc_strategies/__init__.py',
+        'packages/hpc-strategies/src/hpc_strategies/arena/firestone_feed.py',
+        'packages/hpc-strategies/src/hpc_strategies/arena/hsbox_draft.py',
         'packages/hpc-strategies/src/hpc_strategies/arena/hsreplay_feed.py',
         'packages/hpc-strategies/src/hpc_strategies/arena/scorer.py',
         'packages/hpc-operator/src/hpc_operator/core/adapters/platform/macos.py',
