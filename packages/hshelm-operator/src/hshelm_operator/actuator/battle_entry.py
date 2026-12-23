@@ -168,6 +168,24 @@ def detect_modal_confirm_point(frame) -> Optional[tuple[int, int]]:
             return None
     return None
 
+
+def detect_matching_cancel_point(frame) -> Optional[tuple[int, int]]:
+    """检测停留在画面上的卡死匹配轮盘（「正在寻找对手」+ 底部居中「取消」），返回客户区「取消」坐标。"""
+    if frame is None:
+        return None
+    if sys.platform == "darwin":
+        try:
+            from hshelm_operator.core.adapters.platform.macos import detect_matching_cancel_macos
+
+            norm_pt = detect_matching_cancel_macos(frame)
+            if norm_pt is not None:
+                cx = int(round(norm_pt[0] * REFERENCE_CLIENT[0]))
+                cy = int(round(norm_pt[1] * REFERENCE_CLIENT[1]))
+                return (cx, cy)
+        except Exception:
+            return None
+    return None
+
 # ---------------------------------------------------------------- 时序
 # 识别轮询间隔：0.5s（原来 3s）。界面画出来就立刻往下走，不用等满 3 秒；
 # 抓一帧 + NCC 只有几十毫秒，0.5s 一次的 CPU 开销可以忽略。
@@ -1001,22 +1019,38 @@ def _wait_for_state(kind: str, *, timeout, interval, capture, click_at_fn, sleep
                     f"检测到炉石「当前处于离线状态」弹窗，已自动点击「重新连接」{reconnect_pt}……"
                 )
             else:
-                confirm_pt = detect_modal_confirm_point(frame)
-                if confirm_pt is not None:
-                    click_at_fn(*confirm_pt)
-                    # 允许连续多张「这张卡牌有所变动 -> 确定」弹窗快速连点（每 1.0s 一张）
-                    last_click = now - max(0.0, CENTER_CLICK_INTERVAL_SECONDS - 1.0)
+                start_err_pt = check_start_game_error(frame)
+                if start_err_pt is not None:
+                    click_at_fn(*start_err_pt)
+                    last_click = now
                     logger(
-                        f"检测到模态确认按钮（确定/继续），已自动点击 {confirm_pt}……"
+                        f"检测到炉石「开始游戏/匹配错误」弹窗，已自动点击「确定」{start_err_pt}……"
                     )
                 else:
-                    pt = CENTER_DISMISS_POINT if (dismiss_clicks % 2 == 0) else BACKDROP_DISMISS_POINT
-                    pt_label = "画面中心" if (dismiss_clicks % 2 == 0) else "弹窗外空白区"
-                    click_at_fn(*pt)
-                    dismiss_clicks += 1
-                    last_click = now
-                    logger(f"还没识别到{label}，已点击{pt_label}一次，"
-                           f"{interval:.1f}s 后重试……")
+                    cancel_match_pt = detect_matching_cancel_point(frame)
+                    if cancel_match_pt is not None:
+                        click_at_fn(*cancel_match_pt)
+                        last_click = now
+                        logger(
+                            f"检测到卡死匹配轮盘（「正在寻找对手」），已自动点击「取消」{cancel_match_pt}……"
+                        )
+                    else:
+                        confirm_pt = detect_modal_confirm_point(frame)
+                        if confirm_pt is not None:
+                            click_at_fn(*confirm_pt)
+                            # 允许连续多张「这张卡牌有所变动 -> 确定」弹窗快速连点（每 1.0s 一张）
+                            last_click = now - max(0.0, CENTER_CLICK_INTERVAL_SECONDS - 1.0)
+                            logger(
+                                f"检测到模态确认按钮（确定/继续），已自动点击 {confirm_pt}……"
+                            )
+                        else:
+                            pt = CENTER_DISMISS_POINT if (dismiss_clicks % 2 == 0) else BACKDROP_DISMISS_POINT
+                            pt_label = "画面中心" if (dismiss_clicks % 2 == 0) else "弹窗外空白区"
+                            click_at_fn(*pt)
+                            dismiss_clicks += 1
+                            last_click = now
+                            logger(f"还没识别到{label}，已点击{pt_label}一次，"
+                                   f"{interval:.1f}s 后重试……")
         polls += 1
         sleep(interval)
 

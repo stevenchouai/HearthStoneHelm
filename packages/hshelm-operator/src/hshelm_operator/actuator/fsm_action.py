@@ -1630,13 +1630,14 @@ def _abort_if_box_crashed(*, before_queue: bool = False) -> bool:
 
 
 def ChoosingHeroAction():
-    global choose_hero_count
+    global choose_hero_count, last_automation_diagnostic
 
     if quitting_flag or stop_after_current_game:
         sys.exit(0)
     if _abort_if_box_crashed(before_queue=True):
         sys.exit(0)
 
+    last_automation_diagnostic = None
     print_out()
 
     if _try_click_offline_reconnect():
@@ -1738,6 +1739,8 @@ def _start_button_visible_on_deck_select() -> bool:
 
 
 def MatchingAction():
+    global last_automation_diagnostic
+    last_automation_diagnostic = None
     print_out()
     loop_count = 0
 
@@ -1760,12 +1763,30 @@ def MatchingAction():
                 click.run_hearthstone_action(click.commit_error_report)
                 return FSM_CHOOSING_HERO
         elif loop_count > 0 and loop_count % 6 == 0:
-            if not _try_click_offline_reconnect():
+            modal_kind = _try_dismiss_blocking_modal(allow_matching_cancel=False)
+            if modal_kind == "update_required":
+                return FSM_LEAVE_HS
+            if modal_kind in ("start_game_error", "modal_confirm"):
+                _sleep_interruptible(1.5)
+                return FSM_CHOOSING_HERO
+            if modal_kind is None:
                 click.run_hearthstone_action(click.commit_error_report)
 
         loop_count += 1
         if loop_count >= 60:
             warn_print("Time out in Matching Opponent")
+            modal_kind = _try_dismiss_blocking_modal(allow_matching_cancel=True)
+            if modal_kind == "update_required":
+                return FSM_LEAVE_HS
+            if modal_kind == "offline_reconnect":
+                _sleep_interruptible(3.5)
+                return FSM_MAIN_MENU
+            if modal_kind in ("start_game_error", "matching_cancel", "modal_confirm"):
+                _sleep_interruptible(2.0)
+                recovered = get_screen.get_state()
+                if recovered in (FSM_CHOOSING_HERO, FSM_MAIN_MENU):
+                    return recovered
+                return FSM_CHOOSING_HERO
             try:
                 click.run_hearthstone_action(click.commit_error_report)
             except Exception:
@@ -3443,6 +3464,8 @@ def QuittingBattle():
     画得晚、又容易被胜负动画干扰，读它既不准也没必要——回到选卡组界面时
     右上角就是当前名次，那里的读数才是权威。
     """
+    global last_automation_diagnostic
+    last_automation_diagnostic = None
     print_out()
     # 对局结束的安全点：记一行内存读数（必要时重建 OCR 引擎回收内存，见 R18F）。
     _note_memory_at_game_end()
@@ -3517,8 +3540,10 @@ def GoBackHSAction():
 
 
 def MainMenuAction():
+    global last_automation_diagnostic
     if _abort_if_box_crashed(before_queue=True):
         sys.exit(0)
+    last_automation_diagnostic = None
     """主界面 → 认出「传统对战」→ 点它 → 等到「开始」（= 已进选择套牌界面）。
 
     识别交给 battle_entry：**认不出来只点画面中心**（关掉挡住弹窗/公告），到超时
@@ -3584,7 +3609,10 @@ def MainMenuAction():
         return FSM_LEAVE_HS
     if state == FSM_BATTLING:
         ok = update_log_state()
-        if ok and log_state.available:
+        # 严格校验 Power.log 确实处于未结束的对局中（与 HandleErrorAction / _initial_fsm_state 一致）：
+        # 大厅被弹窗或匹配轮盘遮挡时 get_state() 默认兜底返回 FSM_BATTLING，若上一局已结束
+        # (log_state.is_end=True) 仍误转进 FSM_BATTLING，会立刻触发 180s 对局日志停滞 watchdog 误杀整晚挂机（#35）。
+        if ok and log_state.available and log_state.game_entity_id != 0 and not log_state.is_end:
             return FSM_BATTLING
     if state == FSM_CHOOSING_HERO:
         return FSM_CHOOSING_HERO
@@ -3615,11 +3643,51 @@ def WaitMainMenu():
     return FSM_MAIN_MENU
 
 
-def _try_click_offline_reconnect() -> bool:
-    """若炉石弹出「当前处于离线状态 / 游戏连接中断」，自动点击「重新连接」按钮恢复在线。"""
+def _try_dismiss_blocking_modal(*, allow_matching_cancel: bool = False) -> str | None:
+    """检测并关闭大厅/匹配阶段阻塞画面的弹窗或卡死匹配轮盘，返回命中的类型或 None。"""
     try:
         from hshelm_operator.actuator import battle_entry
 
+        frame, _ = battle_entry.capture_client_frame()
+        if frame is None:
+            return None
+        upd_pt = battle_entry.detect_update_required_point(frame)
+        if upd_pt is not None:
+            info_print(f"[SYS] 检测到炉石「有新版本可用」弹窗，自动点击「退出游戏」{upd_pt} 并交由战网更新重开……")
+            click.run_hearthstone_action(lambda: click.left_click(upd_pt[0], upd_pt[1]))
+            time.sleep(1.5)
+            get_screen.terminate_HS()
+            return "update_required"
+        pt = battle_entry.detect_offline_reconnect_point(frame)
+        if pt is not None:
+            info_print(f"[SYS] 检测到炉石离线弹窗，自动点击「重新连接」{pt}……")
+            click.run_hearthstone_action(lambda: click.left_click(pt[0], pt[1]))
+            return "offline_reconnect"
+        err_pt = battle_entry.check_start_game_error(frame)
+        if err_pt is not None:
+            info_print(f"[SYS] 检测到炉石「开始游戏/匹配错误」弹窗，自动点击「确定」{err_pt}……")
+            click.run_hearthstone_action(lambda: click.left_click(err_pt[0], err_pt[1]))
+            return "start_game_error"
+        if allow_matching_cancel:
+            cancel_pt = battle_entry.detect_matching_cancel_point(frame)
+            if cancel_pt is not None:
+                info_print(f"[SYS] 检测到匹配轮盘卡死，自动点击「取消」{cancel_pt} 退出匹配重排……")
+                click.run_hearthstone_action(lambda: click.left_click(cancel_pt[0], cancel_pt[1]))
+                return "matching_cancel"
+        confirm_pt = battle_entry.detect_modal_confirm_point(frame)
+        if confirm_pt is not None:
+            info_print(f"[SYS] 检测到模态确认按钮（确定/继续），自动点击 {confirm_pt}……")
+            click.run_hearthstone_action(lambda: click.left_click(confirm_pt[0], confirm_pt[1]))
+            return "modal_confirm"
+    except Exception:
+        pass
+    return None
+
+
+def _try_click_offline_reconnect() -> bool:
+    """若炉石弹出「当前处于离线状态 / 游戏连接中断」或热更弹窗，自动点击按钮恢复在线。"""
+    try:
+        from hshelm_operator.actuator import battle_entry
 
         frame, _ = battle_entry.capture_client_frame()
         upd_pt = battle_entry.detect_update_required_point(frame)
@@ -3649,9 +3717,13 @@ def HandleErrorAction():
     if not get_screen.test_hs_available():
         _ERROR_RECOVERY_STREAK = 0
         return FSM_LEAVE_HS
-    if _try_click_offline_reconnect():
+    modal_kind = _try_dismiss_blocking_modal(allow_matching_cancel=True)
+    if modal_kind == "update_required":
         _ERROR_RECOVERY_STREAK = 0
-        _sleep_interruptible(3.5)
+        return FSM_LEAVE_HS
+    if modal_kind is not None:
+        _ERROR_RECOVERY_STREAK = 0
+        _sleep_interruptible(2.5 if modal_kind != "offline_reconnect" else 3.5)
     else:
         _ERROR_RECOVERY_STREAK += 1
         manual_controller.output("状态暂不可确认，等待后重新检测。")

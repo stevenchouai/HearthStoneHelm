@@ -917,23 +917,80 @@ def detect_assemble_panel_macos(image_bgr: np.ndarray) -> bool:
     return ("选择一项替换" in joined) or ("拼装" in joined and ("替换" in joined or len(lines) >= 3))
 
 
+_PAYMENT_GUARD_TOKENS = ("符文石", "金币", "购买", "旅店通票", "确认购买")
+
+
 def detect_start_game_error_macos(image_bgr: np.ndarray) -> Optional[tuple[float, float]]:
-    """Detect '开始游戏时发生了错误 / 等待几分钟' modal and return normalized (nx, ny) of 确定."""
+    """Detect matchmaking / start-game error modals (e.g. '开始游戏时发生了错误 / 等待几分钟'
+    or matchmaking timeout/failure popups) and return normalized (nx, ny) of the confirm button.
+    """
     if image_bgr is None or image_bgr.size == 0:
         return None
     h, w = image_bgr.shape[:2]
     lines = vision_ocr_lines(image_bgr, min_confidence=0.45)
+    all_text = "".join("".join(text.split()) for text, _, _ in lines)
+    if any(tok in all_text for tok in _PAYMENT_GUARD_TOKENS):
+        return None
     central = []
     for text, _, quad in lines:
         cx = ((quad[0][0] + quad[2][0]) * 0.5) / max(1, w)
         cy = ((quad[0][1] + quad[2][1]) * 0.5) / max(1, h)
-        if 0.25 < cx < 0.75 and 0.30 < cy < 0.75:
+        if 0.22 < cx < 0.78 and 0.24 < cy < 0.86:
             central.append(("".join(text.split()), (cx, cy)))
     joined = "".join(t for t, _ in central)
-    if not all(frag in joined for frag in ("开始游戏", "错误", "等待几分钟")):
+    joined_lower = joined.lower()
+    is_error_modal = (
+        all(frag in joined for frag in ("开始游戏", "错误", "等待几分钟"))
+        or ("开始游戏" in joined and "错误" in joined)
+        or ("匹配" in joined and any(k in joined for k in ("超时", "失败", "错误", "中断")))
+        or (any(k in joined for k in ("发生了错误", "发生错误")) and any(k in joined for k in ("等待几分钟", "请稍后", "重试")))
+        or ("errorstartingyourgame" in joined_lower)
+        or ("matchmaking" in joined_lower and any(k in joined_lower for k in ("error", "failed", "timeout", "timedout")))
+    )
+    if not is_error_modal:
         return None
-    buttons = [pt for t, pt in central if t == "确定" and 0.40 < pt[0] < 0.60 and 0.50 < pt[1] < 0.75]
+    buttons = [
+        pt
+        for t, pt in central
+        if t.strip("[]【】()（）").lower() in ("确定", "确认", "好的", "ok")
+        and 0.36 < pt[0] < 0.64
+        and 0.48 < pt[1] < 0.86
+    ]
     return buttons[0] if len(buttons) == 1 else None
+
+
+def detect_matching_cancel_macos(image_bgr: np.ndarray) -> Optional[tuple[float, float]]:
+    """Detect a stuck matchmaking spinner ('正在寻找对手' / 'Finding Opponent') and return
+    normalized (nx, ny) of its bottom-center '取消' / 'Cancel' button.
+
+    Strictly requires explicit matchmaking context AND a single centered cancel button so it
+    never fires on offline-reconnect, quit, or shop dialogs.
+    """
+    if image_bgr is None or image_bgr.size == 0:
+        return None
+    h, w = image_bgr.shape[:2]
+    lines = vision_ocr_lines(image_bgr, min_confidence=0.45)
+    all_text = "".join("".join(text.split()) for text, _, _ in lines)
+    if any(tok in all_text for tok in (*_PAYMENT_GUARD_TOKENS, "重新连接", "退出游戏", "有新版本可用")):
+        return None
+    spinner_context = False
+    cancel_buttons: list[tuple[float, float]] = []
+    for text, _, quad in lines:
+        clean = "".join(text.split()).strip("[]【】()（）")
+        clean_lower = clean.lower()
+        cx = ((quad[0][0] + quad[2][0]) * 0.5) / max(1, w)
+        cy = ((quad[0][1] + quad[2][1]) * 0.5) / max(1, h)
+        if 0.20 < cx < 0.80 and 0.14 < cy < 0.74:
+            if any(
+                frag in clean
+                for frag in ("正在寻找对手", "寻找对手", "寻找可匹配的对手", "正在匹配", "匹配对手")
+            ) or any(frag in clean_lower for frag in ("findingopponent", "searchingforopponent")):
+                spinner_context = True
+        if clean_lower in ("取消", "cancel") and 0.38 < cx < 0.62 and 0.68 < cy < 0.94:
+            cancel_buttons.append((cx, cy))
+    if not spinner_context or len(cancel_buttons) != 1:
+        return None
+    return cancel_buttons[0]
 
 
 def detect_offline_reconnect_macos(image_bgr: np.ndarray) -> Optional[tuple[float, float]]:
@@ -997,25 +1054,28 @@ def detect_update_required_macos(image_bgr: np.ndarray) -> Optional[tuple[float,
     return (960.0 / 1920.0, 818.0 / 1080.0)
 
 
-_MODAL_SAFE_CONFIRM_LABELS = frozenset({"确定", "知道了", "继续", "完成", "好", "好的", "关闭"})
+_MODAL_SAFE_CONFIRM_LABELS = frozenset({"确定", "知道了", "继续", "完成", "好", "好的", "关闭", "ok"})
 
 
 def detect_generic_confirm_modal_macos(image_bgr: np.ndarray) -> Optional[tuple[float, float]]:
     """Detect non-battle modal confirm buttons (e.g. '这张卡牌有所变动 -> 确定', season chest, notices).
 
     Strictly matches exact positive confirm button labels in the central/lower modal band and
-    never clicks '取消' / '退出' / '认输' / '购买'.
+    never clicks '取消' / '退出' / '认输' / '购买' or any payment/shop dialog.
     """
     if image_bgr is None or image_bgr.size == 0:
         return None
     h, w = image_bgr.shape[:2]
     lines = vision_ocr_lines(image_bgr, min_confidence=0.50)
+    all_text = "".join("".join(text.split()) for text, _, _ in lines)
+    if any(tok in all_text for tok in _PAYMENT_GUARD_TOKENS):
+        return None
     for text, _, quad in lines:
-        clean = "".join(text.split()).strip("[]【】()（）")
+        clean = "".join(text.split()).strip("[]【】()（）").lower()
         if clean not in _MODAL_SAFE_CONFIRM_LABELS:
             continue
         cx = ((quad[0][0] + quad[2][0]) * 0.5) / max(1, w)
         cy = ((quad[0][1] + quad[2][1]) * 0.5) / max(1, h)
-        if 0.34 < cx < 0.66 and 0.52 < cy < 0.90:
+        if 0.34 < cx < 0.66 and 0.48 < cy < 0.90:
             return (cx, cy)
     return None
