@@ -103,7 +103,23 @@ class RecommendationParser:
                 retained.append(line)
         return "\n".join(retained)
 
+    @classmethod
+    def reference_a_text(cls, text):
+        """只保留「打法参考A」段（含卡名行、不含打法参考B），用于稳定比对原始推荐文本。"""
+        return "\n".join(cls()._reference_a_lines(text or ""))
+
+    @classmethod
+    def _raw_source_text(cls, ocr):
+        """优先取未剥离卡名的原文（Box DOM 的 ``raw_text``，裁到打法参考A段），
+        不存在时退回 ``ocr.normalized_text``（保持 OCR 路径及旧测试完全兼容）。"""
+        raw = str(getattr(ocr, "raw_text", "") or "").strip()
+        if raw:
+            sliced = cls.reference_a_text(raw)
+            return sliced if sliced else raw
+        return str(getattr(ocr, "normalized_text", "") or "")
+
     def parse(self, ocr, turn_number, log_revision):
+        raw_source = self._raw_source_text(ocr)
         assembly_text = normalize_card_name(ocr.normalized_text)
         if "拼装" in assembly_text:
             assembly = self._assemble_parts(ocr.normalized_text)
@@ -133,7 +149,7 @@ class RecommendationParser:
                     ocr, turn_number, log_revision, ActionKind.SELECT_TARGET,
                     target=self._select_target_ref(select_match),
                     target_name=self._line_after(
-                        self._reference_a_lines(ocr.normalized_text),
+                        self._reference_a_lines(raw_source),
                         select_line))
             target_line = self._as_target_line(select_match)
             lines = [target_line if line == select_line else line
@@ -222,7 +238,7 @@ class RecommendationParser:
                 target = self._optional_board_or_hero_target(
                     lines, "unsupported_minion_target")
                 target_name = self._target_name(
-                    self._lines(ocr.normalized_text),
+                    self._lines(raw_source),
                     self._target_line(lines))
             else:
                 self._reject_target_lines(lines)
@@ -254,7 +270,7 @@ class RecommendationParser:
                 lines, "unsupported_hero_power_target")
             source_name = (None if any(line == "选择卡牌" for line in lines)
                            else self._line_after(
-                               self._reference_a_lines(ocr.normalized_text),
+                               self._reference_a_lines(raw_source),
                                primary))
             return self._build(
                 ocr, turn_number, log_revision, ActionKind.USE_HERO_POWER,
@@ -275,7 +291,7 @@ class RecommendationParser:
                 # 下一行卡名：没有选项面板时，适配层用它判断「选择我方N号位
                 # 卡牌」到底指自己的哪个随从/哪张手牌（两边都能对上就拒绝）。
                 target_name=self._line_after(
-                    self._reference_a_lines(ocr.normalized_text), primary))
+                    self._reference_a_lines(raw_source), primary))
 
         attack = self._minion_attack.fullmatch(primary)
         hero_attack = self._hero_attack.fullmatch(primary)
@@ -315,7 +331,7 @@ class RecommendationParser:
                 # safely bind the last name only when it uniquely matches an
                 # enemy entity; keep it separate from a parsed SlotRef.
                 target_name = self._trailing_name_after_action(
-                    self._reference_a_lines(ocr.normalized_text), primary)
+                    self._reference_a_lines(raw_source), primary)
                 if target_name is None and hero_attack:
                     raise RecommendationParseError("attack_target_required")
             return self._build(
@@ -533,9 +549,9 @@ class RecommendationParser:
             action_id=f"action-{uuid.uuid4()}", frame_id=ocr.frame_id,
             created_at=time.time(), turn_number=turn_number,
             log_revision=log_revision,
-            # 原始 OCR 文本（不是过滤后的动作行）：卡死排查时最需要看到的就是
-            # 「盒子到底写了什么」，[推荐] 那行日志直接打印这个字段。
-            raw_instruction=str(ocr.normalized_text or ""),
+            # 原始 OCR / DOM 文本（含卡名行，不是过滤后的动作行）：卡死排查与
+            # 连续发现（如僵尸兽二选）判文案变更都需要看这个字段。
+            raw_instruction=RecommendationParser._raw_source_text(ocr),
             normalized_instruction=action_text, action=action,
             ocr_confidence=ocr.confidence, semantic_confidence=1.0,
             choice_name=choice_name,

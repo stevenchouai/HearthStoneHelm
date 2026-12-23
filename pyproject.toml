@@ -1,7 +1,7 @@
 [project]
 name = "hearthpilot-client"
 version = "2026.12.19"
-description = "HearthPilot-Client — Cross-platform offline card-game AI research, PyTorch RL training, and simulation workbench"
+description = "HearthPilot-Client — Cross-platform model training, paired evaluation, and trajectory data-collection client for HearthPilot"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "hpc-protocol",

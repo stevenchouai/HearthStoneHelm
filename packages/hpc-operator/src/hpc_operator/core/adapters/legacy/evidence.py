@@ -38,6 +38,7 @@ class OcrEvidence:
     confidence: float
     backend: str
     preprocessing: str
+    raw_text: str = ""
 
 
 __all__ = ["FrameEvidence", "OcrEvidence", "OcrLine"]

@@ -43,10 +43,7 @@ def resolve_sim_host_paths(
     csproj = dotnet_dir / "HpcSimHost.csproj"
     dll = dotnet_dir / "bin" / "Release" / "net10.0" / "HpcSimHost.dll"
     if runtime := os.getenv("HPC_RUNTIME"):
-        simhost_dir = Path(runtime) / "simhost"
-        cand = simhost_dir / "HpcSimHost.dll"
-        legacy = simhost_dir / "HsHelmSimHost.dll"
-        dll = cand if cand.is_file() or not legacy.is_file() else legacy
+        dll = Path(runtime) / "simhost" / "HpcSimHost.dll"
     return csproj, dll, pilot_dir
 
 

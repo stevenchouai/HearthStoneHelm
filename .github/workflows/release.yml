@@ -312,14 +312,15 @@ jobs:
           cat <<'EOF' > release_notes.template.md
           ## HearthPilot-Client __TAG__
 
-          > **项目声明**：本项目为围绕上游开源项目 [`HearthPilot`](https://github.com/AmazingAmbudance/HearthPilot) 构建的**第三方非官方桌面学习客户端**（简称 `HPC`），由作者纯粹出于学习 **AI、机器学习（PyTorch）、Python 与 Electron 跨平台桌面技术** 的目的构建。操作层完全基于前人开源项目（`hslegend-arriver` / `HSArriver-Moyu` / `AutoHS`）搬运整合，作者本人未自行生产操作层代码。**本项目永久免费开源，绝不接受任何金钱、付费或赞赏。**
+          > **项目定位与声明**：**HearthPilot-Client**（简称 `HPC`）是围绕上游开源项目 [`HearthPilot`](https://github.com/AmazingAmbudance/HearthPilot) 构建的**第三方非官方模型训练与评测客户端**，由作者纯粹出于学习 **AI、机器学习（PyTorch 强化学习与神经搜索）、Python 与 Electron 跨平台桌面技术** 的目的构建。客户端中的端到端实测评测通道（相关适配代码搬运整合自前人开源项目 `hslegend-arriver` / `HSArriver-Moyu` / `AutoHS`，作者未原创游戏操作层）**仅用于评测各版本模型策略好坏与采集决策诊断日志**；可选的外部盒子 DOM 适配器**仅用于采集参考决策训练数据及作为模型评测对照组**。**本项目永久免费开源，绝不接受任何金钱、付费或赞赏。**
 
-          面向 **macOS Apple Silicon（`arm64`）** 与 **Windows 10 / 11（`x64`）** 双端的开源离线博弈 AI 训练、同种子配对评测、竞技场选牌评分研究与只读决策视图桌面工作台（无端口原生 IPC 架构）。
+          面向 **macOS Apple Silicon（`arm64`）** 与 **Windows 10 / 11（`x64`）** 双端的开源 **HearthPilot 模型训练、同种子配对评测、训练数据采集与决策可视化客户端**（无端口原生 IPC 架构）。
 
-          ### 核心实验能力
-          - **离线自博弈模型训练与配对评测**：内置 `.NET 10` FasterStone 离线模拟器与官方 `HearthPilot` 基线权重，支持本地训练、同种子先后手镜像评测、零源码 `.pt2` 便携模型导出及隔离式实验分支导入；
-          - **竞技场实验工作台（Arena Experiment）**：支持基于公开统计数据的贝叶斯胜率收缩 + L2 岭回归参数拟合 + 法力曲线/协同/传说组合包评分模型（参考 `HdtArenaHelper`），提供跨平台像素对齐的只读选牌辅助浮窗与 `Arena.log` 构筑曲线实时同步，以及 Windows 端可选外部适配器（网易炉石盒子 DOM）选牌与对局实验对照；
-          - **MIT 开放策略研究协议（`hpc-protocol`）**：支持独立子进程 / 远程 HTTP 挂载第三方自定义策略并在离线模拟器中基准评测。
+          ### 核心评测与研发能力
+          - **模型训练与同种子镜像评测**：内置 `.NET 10` FasterStone 离线模拟器与官方 `HearthPilot` 基线权重，支持 Apple Silicon（`MPS`）与 Windows（`CUDA` / `CPU`）本地自博弈训练、同种子先后手镜像配对评测（含胜率变化与 McNemar 显著性检验）、零源码 `.pt2` 便携模型导出及隔离式实验分支切换；
+          - **端到端实测评测与训练数据采集**：支持通过只读浮窗与实测评测通道验证不同权重（`.pt` / `.pt2`）与外部策略的决策表现，输出结构化诊断日志与对局复盘轨迹；在 Windows 端可选接入网易炉石盒子 DOM 通道作为**教师参考信号与训练数据采集来源**（含连续发现面板状态机防死锁与异常重试保护），方便对比自研模型与参考策略的决策差异；
+          - **竞技场评分评测工作台（Arena Experiment）**：基于公开统计数据的贝叶斯胜率收缩 + L2 岭回归参数拟合 + 法力曲线/协同/传说组合包评分模型（参考 `HdtArenaHelper`），提供跨平台像素对齐的只读选牌评测浮窗与 `Arena.log` 构筑曲线实时同步；
+          - **MIT 开放策略评测协议（`hpc-protocol`）**：支持独立子进程 / 远程 HTTP 挂载第三方自定义策略并在离线模拟器与评测客户端中开展统一基准对比。
 
           ### 安装说明 · Windows 10 / 11（x64）
           1. 下载 **`HearthPilot-Client-Setup-__VER__-win-x64.exe`**（标准安装包）或 **`HearthPilot-Client-Portable-__VER__-win-x64.exe`**（绿色便携版）；

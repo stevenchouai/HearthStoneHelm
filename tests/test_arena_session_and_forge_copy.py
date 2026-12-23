@@ -43,7 +43,7 @@ def test_arena_start_and_stop_archives_runtime_battle_and_incident_session(
     monkeypatch.setattr(state, "stdout_capture_stop", lambda: None)
     monkeypatch.setattr(state, "is_process_elevated", lambda *_: False)
     monkeypatch.setattr(battle_entry, "clear_cancel", lambda: None)
-    monkeypatch.setattr(logging_setup, "_RUNTIME", None)
+    monkeypatch.setattr(logging_setup, "_GLOBAL_RUNTIME", None)
     cfg_mod.update_ui_config_keys(
         {"name": "ArenaTester#1234", "log_root": str(tmp_path), "strategy": "hsbox"},
         cfg_path,

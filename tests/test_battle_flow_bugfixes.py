@@ -488,3 +488,302 @@ def test_box_dom_unsupported_banner_and_choice_fallback_for_assemble_discover_ti
     r6 = flow.run_player_turn_step()
     assert r6.status == FlowStepStatus.RETRY and len(ctrl.executed) == 3
 
+
+def test_zombeast_consecutive_discover_in_box_dom_mode_never_deadlocks(monkeypatch):
+    """Regression for 围攻城门 (TLC_EVENT_400) Build-A-Beast 2nd Discover stall in Box DOM mode.
+
+    Covers five real Box DOM flows end-to-end with DomOnlyCapture + BoxApiRecommendationReader +
+    RecommendationParser + RecommendationAdapter + RecommendationValidator:
+      1. Choice #2 updates Box DOM to a new beast at the SAME slot after pending was pinned ->
+         immediate release & execution on the same tick.
+      2. Choice #2 opens while Box DOM stays frozen on Choice #1's stale text -> waits brief
+         grace window, then clears pending and executes Choice #2 instead of deadlocking to rope.
+      3. Choice #2 opens and Box DOM refreshes to a new beast at the same slot within
+         _verify_result -> DomOnlyCapture (exact_hash='') detects DOM text change and completes
+         immediately without pinning pending_action.
+      4. Choice #2 has fewer slots than Choice #1's frozen Box DOM text -> clears pending after
+         grace window and hands off to _maybe_box_choice_fallback cleanly.
+      5. Single Discover closes cleanly (no Choice #2) while Box DOM stays frozen on Choice #1
+         text -> never misclicks a matching hand card via _adapt_choice_target_only, and
+         _maybe_box_fallback can still rescue after fallback_stall_seconds.
+    """
+    from hpc_operator.actuator.recommendation_config import RecommendationConfig
+    from hpc_operator.core.adapters.legacy.actions import DiscoverChoiceAction
+    from hpc_operator.core.adapters.legacy.recommendation import RecommendationAdapter
+    from hpc_operator.core.adapters.legacy.recommendation_parser import RecommendationParser
+    from hpc_operator.guardian.safety import recommendation_validator as validator_mod
+    from hpc_operator.guardian.safety.recommendation_validator import RecommendationValidator
+    from hpc_strategies.hsbox.box_api.dom_capture import DomOnlyCapture
+    from hpc_strategies.hsbox.box_api.reader import (
+        BATTLE_REQUIRED_HINTS,
+        BoxApiRecommendationReader,
+        BoxDomSource,
+    )
+
+    monkeypatch.setattr(validator_mod, "_live_client_size", lambda: None)
+
+    class _FakeDomSource(BoxDomSource):
+        def __init__(self, text_ref: list[str]) -> None:
+            super().__init__(port=9222, timeout=0.5)
+            self._text_ref = text_ref
+
+        def read_text(self, required_hints=()):
+            return self._text_ref[0]
+
+    def _make_state(choice_count, seq, cards, eids):
+        return SimpleNamespace(
+            game_num_turns_in_play=8,
+            is_my_turn=True,
+            my_hand_cards=[],
+            my_minions=[],
+            my_locations=[],
+            oppo_minions=[],
+            oppo_locations=[],
+            my_hero=None,
+            oppo_hero=None,
+            hand_entry_count=0,
+            reset_count=0,
+            discover_choice_count=choice_count,
+            discover_choice_pending=False,
+            general_choice_seq=seq,
+            general_choice_source_card_id="TLC_EVENT_400",
+            general_choice_cards=dict(cards),
+            general_choice_entity_ids=dict(eids),
+            target_choice_id=None,
+            power_options={},
+        )
+
+    def _build_env(dom_text, state_box, rev_box, now_box, on_execute):
+        cfg = RecommendationConfig()
+        parser = RecommendationParser()
+        capture = DomOnlyCapture(
+            cfg,
+            clock=lambda: now_box[0],
+            window_reader=lambda: (1001, True, cfg.desktop_size),
+            process_checker=lambda: True,
+        )
+        reader = BoxApiRecommendationReader(
+            cfg,
+            fallback=SimpleNamespace(backend=SimpleNamespace()),
+            source=_FakeDomSource(dom_text),
+            required_hints=BATTLE_REQUIRED_HINTS,
+            text_normalizer=parser.normalize_action_text,
+            stable_interval_seconds=0.0,
+            stable_attempts=2,
+            allow_ocr_fallback=False,
+            clock=lambda: now_box[0],
+        )
+
+        class _Ctrl:
+            def __init__(self):
+                self.executed = []
+
+            def execute(self, action, _st):
+                self.executed.append(action)
+                on_execute(action)
+                return SimpleNamespace(
+                    executed=True,
+                    cancelled=False,
+                    recovery_needed=False,
+                    message=f"discover:{getattr(action, 'choice_entity_id', '')}",
+                )
+
+            def output(self, _msg):
+                pass
+
+        ctrl = _Ctrl()
+        flow = RecommendationFlow(
+            capture=capture,
+            reader=reader,
+            parser=parser,
+            state_supplier=lambda: (SimpleNamespace(**vars(state_box[0])), rev_box[0]),
+            adapter=RecommendationAdapter(),
+            validator=RecommendationValidator(cfg),
+            controller=ctrl,
+            sleep=lambda _s: None,
+            clock=lambda: now_box[0],
+            box_ai=True,
+            pending_timeout=3.0,
+            box_choice_fallback_seconds=4.0,
+            post_action_delay=0.0,
+        )
+        return flow, ctrl
+
+    # --- Case 1: Same slot, updated beast card name on Choice #2 (delayed DOM refresh) ---
+    now1 = [100.0]
+    rev1 = [10]
+    dom1 = ["打法参考A\n选择我方1号位卡牌\n森林狼\n打法参考B\n选择我方2号位卡牌\n恐狼前锋"]
+    st1 = [_make_state(3, 1, {0: "DS1_175", 1: "EX1_162", 2: "CS2_120"}, {0: "101", 1: "102", 2: "103"})]
+
+    def _on_exec_1(action):
+        rev1[0] += 1
+        if action.choice_entity_id == "101":
+            st1[0] = _make_state(3, 2, {0: "CS2_172", 1: "CS2_119", 2: "CS2_173"}, {0: "201", 1: "202", 2: "203"})
+        else:
+            st1[0] = _make_state(None, 2, {}, {})
+
+    flow1, ctrl1 = _build_env(dom1, st1, rev1, now1, _on_exec_1)
+    r1 = flow1.run_player_turn_step()
+    assert r1.status == FlowStepStatus.OBSERVE
+    assert r1.diagnostics == "waiting_recommendation_update"
+    assert flow1.pending_action is not None
+    assert [a.choice_entity_id for a in ctrl1.executed] == ["101"]
+
+    # Box DOM refreshes to Choice #2's beast at the SAME slot 1!
+    dom1[0] = "打法参考A\n选择我方1号位卡牌\n血沼迅猛龙\n打法参考B\n选择我方3号位卡牌\n蓝鳃战士"
+    now1[0] += 0.4
+    flow1.run_player_turn_step()
+    assert [a.choice_entity_id for a in ctrl1.executed] == ["101", "201"]
+    assert isinstance(ctrl1.executed[1], DiscoverChoiceAction)
+    assert ctrl1.executed[1].choice_index == 0
+
+    # --- Case 2: Box DOM completely frozen on Choice #1 text during Choice #2 ---
+    now2 = [200.0]
+    rev2 = [20]
+    dom2 = ["打法参考A\n选择我方1号位卡牌\n森林狼"]
+    st2 = [_make_state(3, 1, {0: "DS1_175", 1: "EX1_162", 2: "CS2_120"}, {0: "111", 1: "112", 2: "113"})]
+
+    def _on_exec_2(action):
+        rev2[0] += 1
+        if action.choice_entity_id == "111":
+            st2[0] = _make_state(3, 2, {0: "CS2_172", 1: "CS2_119", 2: "CS2_173"}, {0: "211", 1: "212", 2: "213"})
+        else:
+            st2[0] = _make_state(None, 2, {}, {})
+
+    flow2, ctrl2 = _build_env(dom2, st2, rev2, now2, _on_exec_2)
+    flow2.run_player_turn_step()
+    assert [a.choice_entity_id for a in ctrl2.executed] == ["111"]
+    assert flow2.pending_action is not None
+
+    # Within grace window -> still waiting for Box DOM to refresh (no premature click)
+    now2[0] += 0.5
+    r_wait = flow2.run_player_turn_step()
+    assert r_wait.status == FlowStepStatus.OBSERVE
+    assert r_wait.diagnostics == "waiting_recommendation_update"
+    assert [a.choice_entity_id for a in ctrl2.executed] == ["111"]
+    assert flow2.pending_action is not None
+
+    # Past grace window (3.0s) -> pending releases cleanly
+    now2[0] += 3.1
+    r_release = flow2.run_player_turn_step()
+    assert r_release.status == FlowStepStatus.OBSERVE
+    assert flow2.pending_action is None
+
+    # Next tick executes Choice #2 (new entity_id 211) cleanly!
+    now2[0] += 0.3
+    flow2.run_player_turn_step()
+    assert [a.choice_entity_id for a in ctrl2.executed] == ["111", "211"]
+
+    # --- Case 3: Fast DOM refresh right inside _verify_result (DomOnlyCapture exact_hash=='') ---
+    now3 = [300.0]
+    rev3 = [30]
+    dom3 = ["打法参考A\n选择我方1号位卡牌\n森林狼"]
+    st3 = [_make_state(3, 1, {0: "DS1_175", 1: "EX1_162", 2: "CS2_120"}, {0: "121", 1: "122", 2: "123"})]
+
+    def _on_exec_3(action):
+        rev3[0] += 1
+        if action.choice_entity_id == "121":
+            st3[0] = _make_state(3, 2, {0: "CS2_172", 1: "CS2_119", 2: "CS2_173"}, {0: "221", 1: "222", 2: "223"})
+            dom3[0] = "打法参考A\n选择我方1号位卡牌\n血沼迅猛龙"
+        else:
+            st3[0] = _make_state(None, 2, {}, {})
+            dom3[0] = "打法参考A\n结束回合"
+
+    flow3, ctrl3 = _build_env(dom3, st3, rev3, now3, _on_exec_3)
+    r3_1 = flow3.run_player_turn_step()
+    assert r3_1.status == FlowStepStatus.EXECUTED
+    assert flow3.pending_action is None
+    r3_2 = flow3.run_player_turn_step()
+    assert r3_2.status == FlowStepStatus.EXECUTED
+    assert [a.choice_entity_id for a in ctrl3.executed] == ["121", "221"]
+
+    # --- Case 4: Frozen Box DOM slot out-of-range on Choice #2 -> releases pending & choice fallback rescues ---
+    now4 = [400.0]
+    rev4 = [40]
+    dom4 = ["打法参考A\n选择我方3号位卡牌\n森林狼"]
+    st4 = [_make_state(3, 1, {0: "DS1_175", 1: "EX1_162", 2: "CS2_120"}, {0: "131", 1: "132", 2: "133"})]
+
+    def _on_exec_4(action):
+        rev4[0] += 1
+        if action.choice_entity_id == "133":
+            st4[0] = _make_state(2, 2, {0: "CS2_172", 1: "CS2_119"}, {0: "231", 1: "232"})
+        else:
+            st4[0] = _make_state(None, 2, {}, {})
+
+    flow4, ctrl4 = _build_env(dom4, st4, rev4, now4, _on_exec_4)
+    flow4.run_player_turn_step()
+    assert [a.choice_entity_id for a in ctrl4.executed] == ["133"]
+    assert flow4.pending_action is not None
+
+    now4[0] += 0.5
+    flow4.run_player_turn_step()  # registers confirmed_at
+    now4[0] += 3.1
+    flow4.run_player_turn_step()  # releases pending after grace
+    assert flow4.pending_action is None
+
+    # Subsequent ticks hit discover_slot_out_of_range -> _maybe_box_choice_fallback rescues!
+    now4[0] += 0.5
+    flow4.run_player_turn_step()
+    now4[0] += 4.5
+    r4_fb = flow4.run_player_turn_step()
+    assert r4_fb.status == FlowStepStatus.EXECUTED
+    assert [a.choice_entity_id for a in ctrl4.executed] == ["133", "231"]
+
+    # --- Case 5: Single Discover closes while Box DOM freezes on Choice #1 text ->
+    #     must NOT misclick hand card '森林狼', and local fallback can still take over after stall ---
+    now5 = [500.0]
+    rev5 = [50]
+    dom5 = ["打法参考A\n选择我方1号位卡牌\n森林狼"]
+    st5 = [_make_state(3, 1, {0: "DS1_175", 1: "EX1_162", 2: "CS2_120"}, {0: "141", 1: "142", 2: "143"})]
+
+    def _on_exec_5(action):
+        rev5[0] += 1
+        if getattr(action, "choice_entity_id", None) == "141":
+            closed = _make_state(None, 1, {}, {})
+            closed.my_hand_cards = [
+                SimpleNamespace(entity_id="h1", card_id="DS1_175", name="森林狼", cardtype="MINION", current_cost=1)
+            ]
+            closed.my_last_mana = 0
+            st5[0] = closed
+
+    flow5, ctrl5 = _build_env(dom5, st5, rev5, now5, _on_exec_5)
+
+    class _EndTurnFallback:
+        def plan(self, state, _mana, stopped=None):
+            return [
+                ProposedAction(
+                    action_id="fb-end",
+                    frame_id="fb",
+                    created_at=now5[0],
+                    turn_number=state.game_num_turns_in_play,
+                    log_revision=rev5[0],
+                    raw_instruction="结束回合",
+                    normalized_instruction="结束回合",
+                    action=ActionKind.END_TURN,
+                )
+            ], 0.5
+
+        def describe(self, act):
+            return act.normalized_instruction
+
+    flow5.fallback_enabled = True
+    flow5.fallback_planner = _EndTurnFallback()
+    flow5.fallback_stall_seconds = 8.0
+
+    flow5.run_player_turn_step()
+    assert [getattr(a, "choice_entity_id", None) for a in ctrl5.executed] == ["141"]
+
+    # At +4s (below 8s stall): still waiting, NEVER misclicks hand slot 1 ('森林狼')!
+    now5[0] += 4.0
+    r5_mid = flow5.run_player_turn_step()
+    assert r5_mid.status == FlowStepStatus.OBSERVE
+    assert r5_mid.diagnostics == "waiting_recommendation_update"
+    assert len(ctrl5.executed) == 1
+
+    # Past 8s stall: confirmed pending no longer blocks _maybe_box_fallback -> rescues with EndTurn!
+    now5[0] += 5.0
+    r5_fb = flow5.run_player_turn_step()
+    assert len(ctrl5.executed) == 2
+    assert type(ctrl5.executed[1]).__name__ == "EndTurnAction"
+    assert r5_fb.status in (FlowStepStatus.EXECUTED, FlowStepStatus.OBSERVE)
+

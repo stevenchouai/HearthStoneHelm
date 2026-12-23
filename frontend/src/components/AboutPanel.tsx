@@ -84,17 +84,18 @@ export const AboutPanel: React.FC = () => {
                   AGPL-3.0 开源
                 </Tag>
                 <Tag bordered={false} color="success" style={{ margin: 0, fontWeight: 600 }}>
-                  AI / 机器学习 / Electron 学习项目
+                  HearthPilot 模型训练与评测客户端
                 </Tag>
               </Space>
               <Paragraph
                 type="secondary"
                 style={{ marginTop: 10, marginBottom: 0, fontSize: 13.5, lineHeight: 1.75 }}
               >
-                <Text strong>HearthPilot-Client</Text>（简称 <Text code>HPC</Text>）是围绕上游开源项目 <Text strong>HearthPilot</Text> 构建的<Text strong>第三方非官方桌面学习客户端</Text>，由作者纯粹出于学习{' '}
+                <Text strong>HearthPilot-Client</Text>（简称 <Text code>HPC</Text>）是围绕上游开源项目 <Text strong>HearthPilot</Text> 构建的<Text strong>第三方非官方模型训练与评测客户端</Text>，由作者纯粹出于学习{' '}
                 <Text strong>AI（人工智能）、机器学习（PyTorch 强化学习与神经搜索）、Python 工程与 Electron 跨平台桌面技术</Text>{' '}
-                的目的而构建，仅限个人技术学习与开源研究交流。本项目永久完全免费，
-                <Text strong>不接受任何形式的金钱、付费或赞赏/打赏</Text>；如果其中的离线模拟训练、模型工程或桌面端架构对你的学习有启发，欢迎在
+                的目的而构建，仅限个人技术学习与开源研究交流。客户端内的实测自动化执行与可选外部盒子适配器，均用于
+                <Text strong>端到端评测各版本模型好坏、采集训练参考数据与诊断决策边界</Text>。本项目永久完全免费，
+                <Text strong>不接受任何形式的金钱、付费或赞赏/打赏</Text>；如果其中的离线模拟训练、模型评测或桌面端架构对你的学习有启发，欢迎在
                 GitHub 点亮免费的 <Text strong>⭐ Star</Text> 交流探讨。
               </Paragraph>
             </div>
@@ -146,17 +147,17 @@ export const AboutPanel: React.FC = () => {
             description={
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, lineHeight: 1.75 }}>
                 <div>
-                  <Text strong>1. 纯个人技术学习初衷：</Text>
-                  作者制作本项目完全出于学习 <Text strong>AI 算法、机器学习（PyTorch 模型训练/评测与导出）、Python 工程化及 Electron 桌面端开发技术</Text>{' '}
+                  <Text strong>1. 模型评测客户端定位与学习初衷：</Text>
+                  本项目定位为上游 <Text strong>HearthPilot</Text> 的<Text strong>第三方模型训练与评测客户端</Text>，作者制作本项目完全出于学习 <Text strong>AI 算法、机器学习（PyTorch 模型训练/评测与导出）、Python 工程化及 Electron 桌面端开发技术</Text>{' '}
                   的个人兴趣，仅供开源社区技术学习与研究交流。
                 </div>
                 <div>
-                  <Text strong style={{ color: '#d97706' }}>2. 操作层代码溯源（重点标注）：</Text>
-                  作者本人的学习实践聚焦于离线模拟器封装、本地训练与同种子配对评测工作台、便携模型导出及 Electron 无端口 IPC 框架；
+                  <Text strong style={{ color: '#d97706' }}>2. 实测评测用途、训练数据采集与操作层溯源（重点标注）：</Text>
+                  客户端内的自动化实测执行能力本质上是用来<Text strong>端到端评测训练模型决策好坏与采集异常诊断轨迹的评测探针</Text>；可选的网易炉石盒子 DOM 适配器仅用于<Text strong>采集参考策略训练数据（模仿学习/行为克隆参考）及作为模型评测对照组</Text>。作者本人的学习实践聚焦于离线模拟器封装、本地训练与同种子配对评测工作台、便携模型导出及 Electron 无端口 IPC 框架；
                   <Text strong>
                     本项目中涉及的游戏操作层与交互适配代码完全基于前人开源项目（HSLegendArriver / HSArriver-Moyu / AutoHS）搬运整合，作者本人未自行生产或原创任何操作层代码
                   </Text>
-                  ，仅用于日志状态机学习与架构研究。
+                  ，仅用于模型评测验证、日志状态机学习与架构研究。
                 </div>
                 <div>
                   <Text strong style={{ color: '#dc2626' }}>3. 永久免费 · 绝不接受任何金钱、付费或赞赏（重点标注）：</Text>

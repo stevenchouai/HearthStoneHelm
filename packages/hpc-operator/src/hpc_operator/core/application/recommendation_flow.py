@@ -148,6 +148,10 @@ class PendingRecommendationAction:
     # 拼 pending 的消费 key 时要跟 key_for 用同一份身份，否则解不掉消费标记。
     choice_option_identity: tuple[object, ...] | None = None
     action_identity: tuple[object, ...] | None = None
+    # 未剥离卡名行的推荐原文（用于连续发现/同号位换卡名时立刻识别盒子已更新）。
+    raw_instruction: str = ""
+    # 首次由日志确认动作生效的时刻（monotonic），给连续发现/兜底提供有上限的宽限窗。
+    confirmed_at: float | None = None
 
 
 class RecommendationFlow:
@@ -563,9 +567,52 @@ class RecommendationFlow:
                             self._pending_consumed_key(pending))
                         self._clear_pending()
                     elif confirmed:
-                        return FlowStepResult(
-                            FlowStepStatus.OBSERVE,
-                            "waiting_recommendation_update")
+                        now = self.clock()
+                        pending.phase = "confirmed_waiting_update"
+                        if pending.confirmed_at is None:
+                            pending.confirmed_at = now
+                        if self._pending_choice_advanced(pending, fresh_state):
+                            cur_raw = self._evidence_raw_text(proposed, evidence)
+                            raw_changed = bool(
+                                pending.raw_instruction
+                                and cur_raw
+                                and cur_raw != pending.raw_instruction
+                            )
+                            grace = (
+                                min(
+                                    self.pending_timeout,
+                                    self.box_choice_fallback_seconds,
+                                )
+                                if self.pending_timeout > 0
+                                else 2.0
+                            )
+                            if raw_changed:
+                                # 连续选择面板（如围攻城门僵尸兽第二选、发现后点目标）：
+                                # 面板已切换且盒子原文已更新卡名，立刻释放旧 pending 并当拍执行。
+                                self.consumed.mark_consumed(
+                                    self._pending_consumed_key(pending))
+                                self._clear_pending()
+                            elif now - pending.confirmed_at >= grace:
+                                # 连续选择面板已弹出，但盒子在宽限期内一直停留在上一选文案：
+                                # 释放旧 pending（旧选项实体已记为已消费），让下一拍按新选项实体
+                                # 执行或交由 _maybe_box_choice_fallback 接管，避免永久卡死烧绳。
+                                self.consumed.mark_consumed(
+                                    self._pending_consumed_key(pending))
+                                self._clear_pending()
+                                self._announce(
+                                    "[SYS] 新选择面板已弹出且盒子推荐未刷新，"
+                                    "解除挂起继续处理后续选择")
+                                return FlowStepResult(
+                                    FlowStepStatus.OBSERVE,
+                                    "waiting_recommendation_update")
+                            else:
+                                return FlowStepResult(
+                                    FlowStepStatus.OBSERVE,
+                                    "waiting_recommendation_update")
+                        else:
+                            return FlowStepResult(
+                                FlowStepStatus.OBSERVE,
+                                "waiting_recommendation_update")
                     elif (self.pending_timeout > 0
                             and self.clock() >= pending.deadline):
                         # 点击没被客户端处理（动画期 InputManager 会丢弃）。只要盒子
@@ -694,17 +741,13 @@ class RecommendationFlow:
                 )
                 and getattr(adapted, "source_entity_id", None) is not None
             ):
-                raw_lock_text = (
-                    getattr(evidence, "text", None)
-                    or getattr(proposed, "raw_instruction", None)
-                    or ""
-                )
+                raw_lock_text = self._evidence_raw_text(proposed, current_evidence)
                 self._locked_box_slot = (
                     proposed.turn_number,
                     proposed.normalized_instruction,
                     adapted.source_entity_id,
                     self.clock(),
-                    str(raw_lock_text).strip(),
+                    raw_lock_text,
                 )
                 self._locked_box_slot_hit_at = None
             print(f"[执行] {self._execution_text(adapted, proposed)}")
@@ -728,7 +771,8 @@ class RecommendationFlow:
                 if defer_consumption:
                     return self._retry("execution_failed")
                 self._set_pending(proposed, adapted, fresh_state, fresh_revision,
-                                  attempts=next_attempts)
+                                  attempts=next_attempts,
+                                  before_evidence=current_evidence)
                 return FlowStepResult(
                     FlowStepStatus.OBSERVE, "awaiting_action_confirmation")
             self._print_execution_result(result)
@@ -744,6 +788,7 @@ class RecommendationFlow:
                 proposed, adapted, current_frame, fresh_state, fresh_revision,
                 next_attempts, check_recommendation=True,
                 defer_consumption=defer_consumption, key=key,
+                before_evidence=current_evidence,
             )
         except Exception as exc:
             code = f"{type(exc).__name__}:{exc}"
@@ -810,7 +855,12 @@ class RecommendationFlow:
                 and not (self._fallback_active
                          and self.pending_action is not None)):
             return result
-        if self.pending_action is not None:
+        confirmed_pending = (
+            self.pending_action is not None
+            and getattr(self.pending_action, "phase", None)
+            == "confirmed_waiting_update"
+        )
+        if self.pending_action is not None and not confirmed_pending:
             # 盒子自己执行的动作在待确认时继续等盒子，不抢。
             # 但兜底动作的待确认在盒子 OCR 失败时必须交给本地路径确认：
             # 盒子路径先读 OCR 再判 pending，OCR 失败时永远走不到确认逻辑，
@@ -839,6 +889,11 @@ class RecommendationFlow:
                 reason = f"{stalled_seconds:.0f}s 没有成功执行盒子推荐"
         if reason is None:
             return result
+
+        if confirmed_pending and self.pending_action is not None:
+            self.consumed.mark_consumed(
+                self._pending_consumed_key(self.pending_action))
+            self._clear_pending()
 
         self._fallback_active = True
         self._announce(
@@ -1248,7 +1303,7 @@ class RecommendationFlow:
     def _finish_execution(self, proposed, adapted, before_frame, fresh_state,
                           fresh_revision, next_attempts, *,
                           check_recommendation, defer_consumption=False,
-                          key=None):
+                          key=None, before_evidence=None):
         """执行后统一收尾：活人感/固定延时 → 抽牌记账 → 结果校验与 pending 挂载。"""
         paused = False
         if self.post_action_pause is not None and next_attempts == 0:
@@ -1278,7 +1333,8 @@ class RecommendationFlow:
             self._account_hand_entries(self.state_supplier()[0])
         verified = self._verify_result(
             proposed, adapted, before_frame, fresh_state, fresh_revision,
-            check_recommendation=check_recommendation)
+            check_recommendation=check_recommendation,
+            before_evidence=before_evidence)
         if verified == ResultStatus.COMPLETED:
             if not check_recommendation:
                 print(f"[操作确认] {proposed.normalized_instruction}")
@@ -1314,7 +1370,8 @@ class RecommendationFlow:
                         "waiting_recommendation_update")
                 return self._retry("result_not_confirmed")
             self._set_pending(proposed, adapted, fresh_state, fresh_revision,
-                              attempts=next_attempts)
+                              attempts=next_attempts,
+                              before_evidence=before_evidence)
             return FlowStepResult(
                 FlowStepStatus.OBSERVE,
                 "waiting_recommendation_update"
@@ -1664,7 +1721,8 @@ class RecommendationFlow:
         })()
 
     def _verify_result(self, proposed, adapted, before_frame, before_state,
-                       before_revision, check_recommendation=True):
+                       before_revision, check_recommendation=True,
+                       before_evidence=None):
         """Check the result once right after executing; no timeout waiting.
 
         A changed recommendation text confirms completion. A discover
@@ -1675,6 +1733,7 @@ class RecommendationFlow:
         本地策略路径没有推荐面板可读，`check_recommendation=False` 只看日志。
         """
         before_instruction = proposed.normalized_instruction
+        before_raw = self._evidence_raw_text(proposed, before_evidence)
         after_state, after_revision = self.state_supplier()
         log_changed = (after_revision > before_revision
                        and self._postcondition(
@@ -1697,7 +1756,11 @@ class RecommendationFlow:
         if check_recommendation:
             try:
                 after_frame = self.capture.capture(ocr_panel_ok=True)
-                if after_frame.exact_hash != before_frame.exact_hash:
+                dom_mode = (
+                    not getattr(after_frame, "exact_hash", "")
+                    and not getattr(before_frame, "exact_hash", "")
+                )
+                if after_frame.exact_hash != before_frame.exact_hash or dom_mode:
                     supplied = False
                     def frame_supplier():
                         nonlocal supplied
@@ -1707,8 +1770,18 @@ class RecommendationFlow:
                         return self.capture.capture(ocr_panel_ok=True)
                     after_evidence = self.reader.read(
                         frame_supplier, self.capture.crop_recommendation)
-                    recommendation_changed = (
-                        after_evidence.normalized_text != before_instruction)
+                    if after_evidence.normalized_text != before_instruction:
+                        recommendation_changed = True
+                    elif (
+                        log_changed
+                        and proposed.action in (
+                            ActionKind.CHOOSE_DISCOVER,
+                            ActionKind.ASSEMBLE_CHOICE,
+                        )
+                    ):
+                        after_raw = self._raw_text_from_evidence(after_evidence)
+                        if before_raw and after_raw and after_raw != before_raw:
+                            recommendation_changed = True
             except Exception:
                 recommendation_changed = False
         if not check_recommendation:
@@ -1770,11 +1843,7 @@ class RecommendationFlow:
             return False
         if getattr(adapted, "source_entity_id", None) == lock_entity:
             return False
-        cur_raw = str(
-            (getattr(evidence, "text", None) if evidence is not None else None)
-            or getattr(proposed, "raw_instruction", None)
-            or ""
-        ).strip()
+        cur_raw = self._evidence_raw_text(proposed, evidence)
         if lock_raw and cur_raw and cur_raw != lock_raw:
             self._locked_box_slot = None
             self._locked_box_slot_hit_at = None
@@ -1983,8 +2052,68 @@ class RecommendationFlow:
             pending.choice_option_identity,
         )
 
+    def _canonical_raw_text(self, text) -> str:
+        raw = str(text or "").strip()
+        if not raw:
+            return ""
+        ref_fn = getattr(self.parser, "reference_a_text", None)
+        if callable(ref_fn):
+            try:
+                sliced = str(ref_fn(raw) or "").strip()
+                if sliced:
+                    return sliced
+            except Exception:
+                pass
+        return raw
+
+    def _raw_text_from_evidence(self, evidence) -> str:
+        if evidence is None:
+            return ""
+        for attr in ("text", "raw_text", "normalized_text"):
+            val = getattr(evidence, attr, None)
+            if val:
+                return self._canonical_raw_text(val)
+        return ""
+
+    def _evidence_raw_text(self, proposed, evidence=None) -> str:
+        """提取含卡名行的规范化推荐原文（Box DOM/OCR/测试桩共用同一口径）。"""
+        prop_raw = str(getattr(proposed, "raw_instruction", "") or "").strip()
+        prop_norm = str(getattr(proposed, "normalized_instruction", "") or "").strip()
+        if prop_raw and prop_raw != prop_norm:
+            return self._canonical_raw_text(prop_raw)
+        if evidence is not None:
+            for attr in ("text", "raw_text"):
+                val = getattr(evidence, attr, None)
+                if val:
+                    return self._canonical_raw_text(val)
+        return self._canonical_raw_text(prop_raw or prop_norm)
+
+    @staticmethod
+    def _pending_choice_advanced(pending, fresh_state) -> bool:
+        """判断已确认的发现/拼装动作是否推进到了下一层选择面板（如僵尸兽二选）或选目标态。"""
+        if pending.action_kind not in (
+            ActionKind.CHOOSE_DISCOVER,
+            ActionKind.ASSEMBLE_CHOICE,
+        ):
+            return False
+        if getattr(fresh_state, "discover_choice_count", None) in (1, 2, 3, 4):
+            before_eids = getattr(pending.before_state, "general_choice_entity_ids", None) or {}
+            after_eids = getattr(fresh_state, "general_choice_entity_ids", None) or {}
+            if before_eids and after_eids and before_eids != after_eids:
+                return True
+            before_seq = int(getattr(pending.before_state, "general_choice_seq", 0) or 0)
+            after_seq = int(getattr(fresh_state, "general_choice_seq", 0) or 0)
+            if after_seq > before_seq > 0:
+                return True
+        if (
+            pending.action_kind == ActionKind.CHOOSE_DISCOVER
+            and getattr(fresh_state, "target_choice_id", None) is not None
+        ):
+            return True
+        return False
+
     def _set_pending(self, proposed, adapted, before_state, before_revision,
-                     attempts=0):
+                     attempts=0, *, before_evidence=None):
         self.pending_action = PendingRecommendationAction(
             instruction=proposed.normalized_instruction,
             turn_number=proposed.turn_number,
@@ -1998,6 +2127,7 @@ class RecommendationFlow:
             deadline=self.clock() + self.pending_timeout,
             choice_option_identity=choice_option_identity(adapted),
             action_identity=self._action_identity(proposed, adapted),
+            raw_instruction=self._evidence_raw_text(proposed, before_evidence),
         )
 
     def _clear_pending(self):

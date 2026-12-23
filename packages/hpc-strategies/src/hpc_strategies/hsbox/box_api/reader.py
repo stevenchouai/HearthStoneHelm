@@ -416,11 +416,11 @@ class BoxApiRecommendationReader:
     # ---------------------------------------------------------------- 读取入口
     def read(self, frame_supplier, roi_supplier):
         """先读 DOM；命中返回 DOM 证据，否则回退 OCR。"""
-        text = self._read_stable()
+        text, raw_text = self._read_stable_with_raw()
         if text:
             # 契约要求：返回证据前必须拿到 frame（frame_id 透传给 parser）。
             frame = frame_supplier()
-            return self._evidence(frame, text)
+            return self._evidence(frame, text, raw_text=raw_text)
 
         if getattr(self.source, "last_unsupported_text", ""):
             raise OcrRejectedError("box_recommendation_unsupported", (None,))
@@ -434,9 +434,9 @@ class BoxApiRecommendationReader:
 
     def read_frame(self, frame, roi_supplier):
         """同 :meth:`read`，但 frame 已经拿到。"""
-        text = self._read_stable()
+        text, raw_text = self._read_stable_with_raw()
         if text:
-            return self._evidence(frame, text)
+            return self._evidence(frame, text, raw_text=raw_text)
 
         if getattr(self.source, "last_unsupported_text", ""):
             raise OcrRejectedError("box_recommendation_unsupported", (None,))
@@ -645,32 +645,30 @@ class BoxApiRecommendationReader:
             return ""
 
     # ---------------------------------------------------------------- 内部实现
-    def _read_stable(self) -> str:
-        """连续采样，最近两次归一化文本一致才算命中（容忍首帧重绘抖动）。
-
-        旧实现只做一次「读 → 等 ``stable_interval`` → 再读」：页面在两次读之间
-        重绘（回合开始的推荐文案刷新/动画）就必然返回空，冒到 FSM 变成一次
-        ``recommendation_not_stable`` 重试（日志里每回合首步一次）。这里对齐
-        OCR 侧 ``StableRecommendationReader`` 的做法：最多采样
-        ``stable_attempts`` 次，任一相邻两次一致即返回；纯 DOM 模式下第一次
-        就读空也继续等下一帧（没有 OCR 兜底，多等 0.12s 比冒一次重试划算）。
-        """
+    def _read_stable_with_raw(self) -> tuple[str, str]:
+        """连续采样，最近两次归一化文本一致才算命中（容忍首帧重绘抖动），
+        同时保留去噪后、动作归一前的原始 DOM 文本（含卡名行），供解析器和连续发现判变更用。"""
         interval = self.stable_interval
         previous = ""
         samples = max(1, int(self.stable_attempts))
         for index in range(samples):
             if index and interval > 0:
                 time.sleep(interval)
-            current = self._prepare(self.source.read_text(self.required_hints))
+            current, cleaned = self._prepare_with_raw(
+                self.source.read_text(self.required_hints))
             if not current:
                 if index + 1 < samples and not self.allow_ocr_fallback:
                     previous = ""
                     continue
-                return ""
+                return "", ""
             if previous and current == previous:
-                return current
+                return current, cleaned
             previous = current
-        return ""
+        return "", ""
+
+    def _read_stable(self) -> str:
+        """连续采样，最近两次归一化文本一致才算命中（容忍首帧重绘抖动）。"""
+        return self._read_stable_with_raw()[0]
 
     def _note_empty_dom(self) -> None:
         """DOM 读不到时打一行候选页提示（10s 内只打一次），便于定位是哪一页。"""
@@ -705,21 +703,28 @@ class BoxApiRecommendationReader:
         except Exception:
             pass
 
+    def _prepare_with_raw(self, raw: str) -> tuple[str, str]:
+        """清洗 → 动作词过滤 → 归一化；返回 ``(归一化动作文本, 清洗后原文)``。"""
+        if not raw or not str(raw).strip():
+            return "", ""
+        cleaned = clean_dom_text(raw)
+        if not cleaned.strip():
+            return "", ""
+        if self.required_hints and not any(
+                hint in cleaned for hint in self.required_hints):
+            return "", ""
+        text = cleaned
+        if self.text_normalizer is not None:
+            text = self.text_normalizer(cleaned) or ""
+        if not text.strip():
+            return "", ""
+        return text, cleaned
+
     def _prepare(self, raw: str) -> str:
         """清洗 → 动作词过滤 → 归一化；任何一步为空都算未命中。"""
-        if not raw or not str(raw).strip():
-            return ""
-        text = clean_dom_text(raw)
-        if not text.strip():
-            return ""
-        if self.required_hints and not any(
-                hint in text for hint in self.required_hints):
-            return ""
-        if self.text_normalizer is not None:
-            text = self.text_normalizer(text) or ""
-        return text if text.strip() else ""
+        return self._prepare_with_raw(raw)[0]
 
-    def _evidence(self, frame, normalized_text: str):
+    def _evidence(self, frame, normalized_text: str, *, raw_text: str = ""):
         """按 OCR 证据的同一形状构造 DOM 证据（parser 只认这几个字段）。"""
         lines = tuple(
             OcrLine(line, 1.0)
@@ -732,6 +737,7 @@ class BoxApiRecommendationReader:
             confidence=1.0,
             backend="box_dom",
             preprocessing="dom",
+            raw_text=raw_text or normalized_text,
         )
 
     def _note_fallback(self) -> None:

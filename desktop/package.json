@@ -1,7 +1,7 @@
 {
   "name": "hearthpilot-client-desktop",
   "version": "1.0.0",
-  "description": "HearthPilot-Client — Cross-Platform Card-Game AI Research & Offline Simulation Workbench (Electron + Ant Design 5 + HearthPilot)",
+  "description": "HearthPilot-Client — Open-Source Model Training, Evaluation & Data-Collection Client for HearthPilot (Electron + Ant Design 5)",
   "main": "main.cjs",
   "author": "HearthPilot-Client",
   "private": true,
