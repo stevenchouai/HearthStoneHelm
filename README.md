@@ -34,7 +34,8 @@
 
 - **离线博弈仿真与本地模型训练中心（PyTorch / ExIt / Gumbel）**：基于开源高速离线模拟器 `FasterStone` 与上游 [`HearthPilot`](https://github.com/AmazingAmbudance/HearthPilot)，提供可视化的在线自博弈与离线轨迹训练流程；支持识别本机计算后端（Apple Silicon `Metal MPS` / Windows NVIDIA `cu132` / `cu128` / `cu124` / `CPU`）、按时间预算规划轮次、30 张卡组码校验与卡面预览、断点暂停与恢复、以及 `.zip` 训练状态归档。
 - **同种子镜像配对评测与统计检验**：严格隔离随机发牌种子，支持 52 套标准卡组池抽样评测与指定单卡组定向评测；训练前/后模型在相同随机种子下先后手镜像对弈（40–500 局），输出胜率净变化（`pp`）、McNemar `p` 值、先/后手分项指标与学习曲线，便于科学验证网络结构或超参数改动效果。
-- **模型工程化与零源码便携推理包（`.pt2`）**：内置 PyTorch 2 `torch.export` 导出与数值一致性校验工具（`scripts/export_portable_model.py`），支持将修改过 Python 网络层的实验模型导出为脱离源码的便携计算图（`.pt2`）；同时支持隔离导入社区魔改 `HearthPilot` 实验分支（`.zip` / Git 仓库），保留内置官方基座互不覆盖。
+- **模型工程化与零源码便携推理包（`.pt2`）**：内置 PyTorch 2 `torch.export` 导出与数值一致性校验工具（`scripts/export_portable_model.py`），支持将修改过 Python 网络层的实验模型导出为脱离源码的便携计算图（`.pt2`）；同时支持隔离导入社区 `HearthPilot` 实验分支（`.zip` / Git 仓库），保留内置官方基座互不覆盖。
+- **竞技场实验工作台（Arena 选牌统计模型与只读浮窗）**：参考 [`HdtArenaHelper`](https://github.com/dokson/HdtArenaHelper) 的加权评分思路，实现了基于公开统计数据（HSReplay）的 **Bayesian 胜率收缩、L2 岭回归参数拟合（`fit_ridge.py`）、法力曲线修正、协同加成与传说组合包（1+3）评分模型**；提供像素级对齐选牌槽位的跨平台只读选牌浮窗与 `Arena.log` 构筑进度/费用曲线实时同步，并在 Windows 端支持可选的外部适配器（网易炉石盒子 DOM）选牌与对局实验对照（内置旅店通票与金币安全闸门，严禁触碰符文石）。
 - **MIT 开放策略研究协议（`hshelm-protocol`）**：面向不熟悉 PyTorch 或 `.NET` 的算法学习者，提供轻量级模板仓 [`packages/hshelm-strategy-template`](packages/hshelm-strategy-template)（MIT 协议）。开发者可以用纯 Python 规则搜索、蒙特卡洛树搜索、强化学习或大模型 HTTP 接口实现 `StrategyProvider.decide(obs) -> DecisionTrace`，并直接接入 `eval_sim.py` 在真实离线模拟器中跑基准对抗评测。
 - **跨平台桌面工程与无端口 IPC 架构**：展示 Electron 34 + React 18 + Ant Design 5 与 Python 3.12 / `.NET 10` 混合运行时集成的最佳实践——桌面壳与后端通过标准输入输出（stdio NDJSON JSON-RPC）通信，不监听任何本地网络端口；内建 `render-guard.cjs` 渲染进程崩溃诊断与软件渲染回退，以及基于 Python 内置 `sqlite3` 的原子并发配置持久化。
 - **只读日志解析与离线回放研究（搬运重构自上游 `hslegend-arriver`）**：保留并重构了源于社区开源项目的 `Power.log` / `Decks.log` 增量状态机解析器与只读辅助视图，可用于离线对局日志回放（`scripts/replay_pilot.py`）、复杂规则状态追踪研究（如发现、抉择、时间线重置 `RESET_GAME` 等事件解析）及跨平台视口几何学习。
@@ -51,7 +52,14 @@
 
 ---
 
-## 快速开始（源码学习与离线实验）
+## 快速开始（桌面端体验与源码学习）
+
+### 0. 下载预编译桌面发行版（GitHub Releases）
+
+前往 [GitHub Releases](https://github.com/xingbofeng/HearthPilot-Client/releases/latest) 直接下载双端完整安装包（内置 Python 3.12、PyTorch、`.NET 10` FasterStone 离线模拟器与官方基线权重，开箱即用）：
+
+- **Windows 10 / 11（`x64`）**：`HearthPilot-Client-Setup-1.0.0-win-x64.exe`（标准安装包）或 `HearthPilot-Client-Portable-1.0.0-win-x64.exe`（绿色便携版，默认标准权限 `asInvoker` 启动）。
+- **macOS Apple Silicon（`arm64`）**：`HearthPilot-Client-1.0.0-arm64.dmg`（拖入 `/Applications` 启动；Ad-Hoc 签名版首次打开如遇隔离提示可执行 `xattr -cr /Applications/HearthPilot-Client.app`）。
 
 ### 1. 源码环境准备
 
@@ -97,11 +105,19 @@ uv run python -m hshelm_operator.guardian.selfcheck
 
 - **离线自博弈与轨迹训练**：支持在线自博弈（ExIt / Gumbel）与离线轨迹数据训练，支持自定义 30 张卡组码、断点暂停/继续、每轮显存回收与里程碑权重保存。
 - **严格配对评测**：选择基线模型（如官方 `R12a`）与实验模型，按全卡组池或指定单卡组在同随机种子下镜像对弈，生成胜率变化（`pp`）、McNemar 显著性检验 `p` 值与学习曲线报告。
-- **自定义模型与魔改 `HearthPilot` 实验分支**：支持导入微调 `.pt` 权重、零源码便携 `.pt2` 推理包，或隔离导入社区魔改 C#/Python 实验分支（独立存放于 `data/custom_pilots/`，随时切回内置基座）。完整技术说明请参阅：
+- **自定义模型与 `HearthPilot` 实验分支**：支持导入微调 `.pt` 权重、零源码便携 `.pt2` 推理包，或隔离导入社区 C#/Python 实验分支（独立存放于 `data/custom_pilots/`，随时切回内置基座）。完整技术说明请参阅：
 
-👉 **[《自定义模型与魔改 HearthPilot 引擎实验指南》](docs/CUSTOM_MODELS.md)**
+👉 **[《自定义模型与 HearthPilot 实验分支接入指南》](docs/CUSTOM_MODELS.md)**
 
-### 4. 编写自己的研究策略（开放 SDK · MIT 协议）
+### 4. 竞技场实验工作台（选牌统计评分与只读浮窗）
+
+在桌面端 **「AI 实测台 → 竞技场」** 中可以开展竞技场选牌评分算法与跨平台浮窗几何实验：
+
+- **公开统计评分引擎（`hshelm_strategies.arena`）**：基于 HSReplay 当期竞技场公开接口与本地 24h 缓存，结合 Bayesian 胜率收缩、L2 岭回归校准（`fit_ridge.py`）、法力曲线修正、种族/机制协同与首抓传说组合包（1+3）均分进行综合排序；无网络时自动回退至本地 `cards.json` 启发式评分。
+- **跨平台只读选牌浮窗**：通过 `Arena.log` 增量解析实时同步已选套牌列表与费用曲线，在英雄三选一、首抓传说包与常规卡牌三选一界面渲染像素对齐的评分铭牌（不触碰鼠标，macOS 与 Windows 通用）。
+- **Windows 外部适配器对照实验**：在 Windows 端可选接入网易炉石盒子 DOM 通道读取选牌推荐与对局建议，验证选牌到对局阶段的完整状态机衔接，并配备默认关闭的旅店通票/金币安全闸门（绝不触碰符文石）。
+
+### 5. 编写自己的研究策略（开放 SDK · MIT 协议）
 
 如果你想脱离 `HearthPilot` / PyTorch / `.NET`，单纯用 Python 规则算法、树搜索、强化学习服务或 LLM API 做卡牌博弈实验，可基于 MIT 协议的模板仓快速起步：
 
@@ -120,7 +136,7 @@ uv run python -m hshelm_operator.guardian.selfcheck
    ```bash
    uv run python packages/hshelm-strategy-template/eval_sim.py --deck1 打脸法 --deck2 艾雅贼 --seeds 10
    ```
-3. 也可在桌面工作台 **「系统设置 → 开放 SDK · 外部策略插件」** 中以本地目录 / `.zip`（UTF-8 JSON-Lines 子进程隔离）或远程 HTTP 接口挂载，进行只读决策可视化与调试。
+3. 也可在桌面工作台 **「AI 实测台 → 切换引擎 → 管理外部策略」** 中以本地目录 / `.zip`（UTF-8 JSON-Lines 子进程隔离）或远程 HTTP 接口挂载，进行只读决策可视化与调试。
 
 ---
 
@@ -134,8 +150,8 @@ uv run python -m hshelm_operator.guardian.selfcheck
 2. **离线仿真与神经训练层（`packages/hshelm-sim-pilot/`）**：封装纯净上游 `vendor/HearthPilot` 子模块、`.NET 10` FasterStone 模拟宿主（`HsHelmSimHost`）、自博弈训练与配对评测服务、零源码便携 `.pt2` 模型导出器，以及自定义实验分支隔离管理。
 3. **开放研究协议与非神经策略示例（`packages/hshelm-protocol/` + `packages/hshelm-strategies/`）**：
    - `hshelm-protocol`（MIT）：定义与具体模型解耦的 `GameObservation` / `GameAction` / `DecisionTrace` / `StrategyProvider` 数据契约与 `.jsonl.zst` 轨迹录制格式；
-   - `hshelm-strategies`（GPL-3.0）：提供纯 Python 启发式规则基准策略（`rule:tempo` / `rule:aggro` / `rule:control` / `rule:midrange`），以及迁移自上游开源项目 `hslegend-arriver` 的历史外部信息源适配代码（仅作工程结构与协议封装参考）。
-4. **日志状态机与操作适配层（`packages/hshelm-operator/`，搬运重构自上游 `hslegend-arriver` / `AutoHS`）**：零 PyTorch / 零 `.NET` 依赖，负责 `Power.log` / `Decks.log` 增量解析、卡牌元数据索引、标准化 `GameObservation` 转换、外部插件子进程桥接与跨平台窗口几何适配，主要支撑离线日志回放与只读决策分析研究。
+   - `hshelm-strategies`（GPL-3.0）：提供纯 Python 启发式规则基准策略（`rule:tempo` / `rule:aggro` / `rule:control` / `rule:midrange`）、竞技场统计评分模块（`hshelm_strategies.arena`，含 Bayesian 收缩与 L2 岭回归拟合），以及迁移自上游开源项目 `hslegend-arriver` 的历史外部信息源适配代码（仅作工程结构与协议封装参考）。
+4. **日志状态机与操作适配层（`packages/hshelm-operator/`，搬运重构自上游 `hslegend-arriver` / `AutoHS`）**：零 PyTorch / 零 `.NET` 依赖，负责 `Power.log` / `Decks.log` / `Arena.log` 增量解析、卡牌元数据索引、标准化 `GameObservation` 转换、外部插件子进程桥接与跨平台窗口几何适配，主要支撑离线日志回放与只读决策分析研究。
 
 ---
 
@@ -163,6 +179,7 @@ HearthPilot-Client/
 │   └── engine/                        #   无端口 Python 桌面服务模块
 │       ├── rpc_server.py              #     stdio NDJSON 请求路由
 │       ├── training.py                #     模型训练、同种子配对评测与模型管理接口
+│       ├── arena.py                   #     竞技场选牌评分、只读选牌助手与实验状态接口
 │       ├── plugins.py                 #     开放 SDK 外部策略挂载与热重载接口
 │       ├── settings.py / state.py     #     配置管理、状态快照与日志流接口
 │       └── ...                        #     其余迁移自上游 hslegend-arriver 的历史会话适配模块
@@ -178,7 +195,7 @@ HearthPilot-Client/
 │   │   ├── dotnet/                    #     HsHelmSimHost（.NET 10 离线模拟宿主）
 │   │   └── vendor/HearthPilot/        #     [Git Submodule] 上游 AmazingAmbudance/HearthPilot
 │   ├── hshelm-operator/               #   [GPL-3.0] 搬运重构自 hslegend-arriver 的日志解析与交互适配层
-│   └── hshelm-strategies/             #   [GPL-3.0] 纯 Python 启发式基准策略与上游迁移的外部适配器代码
+│   └── hshelm-strategies/             #   [GPL-3.0] 纯 Python 启发式基准、竞技场统计评分与迁移适配器代码
 │
 ├── scripts/                           # 实验、模型导出、构建与上游同步工具
 │   ├── replay_pilot.py                #   基于真实 Power.log 夹具的离线回放推理验证脚本
@@ -192,6 +209,7 @@ HearthPilot-Client/
     ├── test_training_center.py        #   本地训练、配对评测、断点恢复与模型管理测试
     ├── test_portable_model.py         #   .pt2 便携计算图导出/加载与动态维度回归测试
     ├── test_custom_pilot_manager.py   #   自定义实验分支导入、XML 补齐与隔离切换测试
+    ├── test_arena_draft.py / test_arena_safety.py # 竞技场评分模型、选牌状态机与安全闸门回归测试
     ├── test_sdk_integration_and_packaging.py # 无端口 stdio RPC 与外部插件生命周期测试
     └── test_macos_port_and_pilot.py / test_bundled_runtime.py / test_upstream_tooling.py ...
 ```

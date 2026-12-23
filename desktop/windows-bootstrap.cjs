@@ -255,7 +255,7 @@ function buildWindowsBootstrapPsCommand({ scriptArgs, mirror = 'tuna' }) {
     '  Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue',
     '  $destDir = Join-Path $env:USERPROFILE ".local\\bin"',
     '  New-Item -ItemType Directory -Force -Path $destDir | Out-Null',
-    '  $whlPath = Join-Path $env:TEMP ("hearthstonehelm-uv-" + [guid]::NewGuid().ToString("N") + ".whl")',
+    '  $whlPath = Join-Path $env:TEMP ("hearthpilot-client-uv-" + [guid]::NewGuid().ToString("N") + ".whl")',
     '  foreach ($simpleUrl in $uvSimpleUrls) {',
     '    try {',
     '      Write-Host "[bootstrap] 正在从镜像索引获取 uv Windows 安装包: $simpleUrl"',

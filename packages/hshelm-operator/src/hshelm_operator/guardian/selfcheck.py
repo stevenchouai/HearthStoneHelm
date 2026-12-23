@@ -521,10 +521,10 @@ def environment_items(config=None) -> list[dict]:
         except Exception:
             mac_major = 0
         if mac_major >= 27:
-            scr_hint = ("系统设置 → 隐私与安全性 → 屏幕与系统音频录制 → 打开 HearthStoneHelm。"
+            scr_hint = ("系统设置 → 隐私与安全性 → 屏幕与系统音频录制 → 打开 HearthPilot-Client。"
                         "若开关已开仍显示未授权：点列表下方 − 删除该条目，再用 + 重新添加（升级后授权绑定旧签名）。")
             inp_hint = ("系统设置 → 隐私与安全性 → 系统与应用保护覆盖（System & App Protection Override）"
-                        "→ + 添加 HearthStoneHelm → Override System Protections。"
+                        "→ + 添加 HearthPilot-Client → Override System Protections。"
                         "macOS 27 起原「辅助功能」页面无法手动添加 App。")
         else:
             scr_hint = "系统设置 → 隐私与安全性 → 录屏与系统录音 → 勾选终端/IDE。"

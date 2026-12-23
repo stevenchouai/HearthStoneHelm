@@ -265,9 +265,9 @@ def api_macos_request_permissions(body: Optional[dict[str, Any]] = None) -> dict
             else "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
         )
         msg = (
-            "已打开「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」，请开启 HearthStoneHelm。"
+            "已打开「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」，请开启 HearthPilot-Client。"
             if kind == "screen"
-            else "已打开「系统设置 → 隐私与安全性」，请进入「系统与应用保护覆盖（System & App Protection Override）」添加 HearthStoneHelm 并选择 Override System Protections。"
+            else "已打开「系统设置 → 隐私与安全性」，请进入「系统与应用保护覆盖（System & App Protection Override）」添加 HearthPilot-Client 并选择 Override System Protections。"
         )
     else:
         pane_url = (

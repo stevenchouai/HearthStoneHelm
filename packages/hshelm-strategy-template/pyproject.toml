@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hshelm-strategy-template"
 version = "0.2.0"
-description = "Clean developer template for building, evaluating on real FasterStone SimEnv, and mounting custom HearthStoneHelm strategies"
+description = "Clean developer template for building, evaluating on real FasterStone SimEnv, and mounting custom HearthPilot-Client strategies"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12,<3.13"

@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build & publish (e.g. v1.3.0)"
+        description: "Release tag to build & publish (e.g. v1.0.0)"
         required: true
         type: string
-        default: "v1.3.0"
+        default: "v1.0.0"
       prerelease:
         description: "Mark this GitHub Release as a pre-release"
         required: false
@@ -103,7 +103,7 @@ jobs:
           pnpm --dir desktop install --frozen-lockfile
 
       - name: Run Frontend & Desktop tests
-        run: node --experimental-strip-types --test frontend/tests/matchOverlay.test.mjs frontend/tests/windowsBootstrap.test.mjs frontend/tests/hearthstoneArt.test.mjs frontend/tests/rpcBridge.test.mjs frontend/tests/renderGuard.test.mjs frontend/tests/bundledRuntime.test.mjs
+        run: node --experimental-strip-types --test frontend/tests/matchOverlay.test.mjs frontend/tests/arenaOverlay.test.mjs frontend/tests/windowsBootstrap.test.mjs frontend/tests/hearthstoneArt.test.mjs frontend/tests/rpcBridge.test.mjs frontend/tests/renderGuard.test.mjs frontend/tests/bundledRuntime.test.mjs
 
       - name: Sync version into desktop/package.json
         shell: bash
@@ -243,7 +243,7 @@ jobs:
 
       - name: Run Frontend & Desktop tests
         shell: bash
-        run: node --experimental-strip-types --test frontend/tests/matchOverlay.test.mjs frontend/tests/windowsBootstrap.test.mjs frontend/tests/hearthstoneArt.test.mjs frontend/tests/rpcBridge.test.mjs frontend/tests/renderGuard.test.mjs frontend/tests/bundledRuntime.test.mjs
+        run: node --experimental-strip-types --test frontend/tests/matchOverlay.test.mjs frontend/tests/arenaOverlay.test.mjs frontend/tests/windowsBootstrap.test.mjs frontend/tests/hearthstoneArt.test.mjs frontend/tests/rpcBridge.test.mjs frontend/tests/renderGuard.test.mjs frontend/tests/bundledRuntime.test.mjs
 
       - name: Sync version into desktop/package.json
         shell: bash
@@ -312,9 +312,14 @@ jobs:
           cat <<'EOF' > release_notes.template.md
           ## HearthPilot-Client __TAG__
 
-          > **项目声明**：本项目（原名 `HearthStoneHelm`，旧仓库链接自动重定向至此）由作者纯粹出于学习 **AI、机器学习（PyTorch）、Python 与 Electron 跨平台桌面技术** 的目的构建。操作层完全基于前人开源项目（`hslegend-arriver` / `HSArriver-Moyu` / `AutoHS`）搬运整合，作者本人未自行生产操作层代码。**本项目永久免费开源，绝不接受任何金钱、付费或赞赏。**
+          > **项目声明**：本项目为围绕上游开源项目 [`HearthPilot`](https://github.com/AmazingAmbudance/HearthPilot) 构建的**第三方非官方桌面学习客户端**（简称 `HPC`，原名 `HearthStoneHelm`，旧仓库链接自动重定向至此），由作者纯粹出于学习 **AI、机器学习（PyTorch）、Python 与 Electron 跨平台桌面技术** 的目的构建。操作层完全基于前人开源项目（`hslegend-arriver` / `HSArriver-Moyu` / `AutoHS`）搬运整合，作者本人未自行生产操作层代码。**本项目永久免费开源，绝不接受任何金钱、付费或赞赏。**
 
-          面向 **macOS Apple Silicon（`arm64`）** 与 **Windows 10 / 11（`x64`）** 双端的开源离线博弈 AI 训练、同种子配对评测与只读策略研究桌面工作台（无端口原生 IPC 架构）。
+          面向 **macOS Apple Silicon（`arm64`）** 与 **Windows 10 / 11（`x64`）** 双端的开源离线博弈 AI 训练、同种子配对评测、竞技场选牌评分研究与只读决策视图桌面工作台（无端口原生 IPC 架构）。
+
+          ### 核心实验能力
+          - **离线自博弈模型训练与配对评测**：内置 `.NET 10` FasterStone 离线模拟器与官方 `HearthPilot` 基线权重，支持本地训练、同种子先后手镜像评测、零源码 `.pt2` 便携模型导出及隔离式实验分支导入；
+          - **竞技场实验工作台（Arena Experiment）**：支持基于公开统计数据的贝叶斯胜率收缩 + L2 岭回归参数拟合 + 法力曲线/协同/传说组合包评分模型（参考 `HdtArenaHelper`），提供跨平台像素对齐的只读选牌辅助浮窗与 `Arena.log` 构筑曲线实时同步，以及 Windows 端可选外部适配器（网易炉石盒子 DOM）选牌与对局实验对照；
+          - **MIT 开放策略研究协议（`hshelm-protocol`）**：支持独立子进程 / 远程 HTTP 挂载第三方自定义策略并在离线模拟器中基准评测。
 
           ### 安装说明 · Windows 10 / 11（x64）
           1. 下载 **`HearthPilot-Client-Setup-__VER__-win-x64.exe`**（标准安装包）或 **`HearthPilot-Client-Portable-__VER__-win-x64.exe`**（绿色便携版）；

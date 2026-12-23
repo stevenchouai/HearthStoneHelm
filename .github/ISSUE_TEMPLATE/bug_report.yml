@@ -26,7 +26,7 @@ body:
     attributes:
       label: 应用版本 / App Version
       description: 可在软件左上角、安装包文件名或「关于」页面查看
-      placeholder: "例如：v1.4.0-beta.2（安装版 / 便携版 / 源码运行）"
+      placeholder: "例如：v1.0.0（安装版 / 便携版 / 源码运行）"
     validations:
       required: true
 

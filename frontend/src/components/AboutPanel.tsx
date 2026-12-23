@@ -13,7 +13,7 @@ import { ReleaseUpdatePanel } from './ReleaseUpdatePanel';
 const { Paragraph, Text, Title } = Typography;
 
 declare const __HS_DESKTOP_VERSION__: string;
-const APP_VERSION = String(__HS_DESKTOP_VERSION__ || '1.4.0').replace(/^v/i, '');
+const APP_VERSION = String(__HS_DESKTOP_VERSION__ || '1.0.0').replace(/^v/i, '');
 
 export const GITHUB_REPO_URL = 'https://github.com/xingbofeng/HearthPilot-Client';
 export const GITHUB_ISSUES_URL = 'https://github.com/xingbofeng/HearthPilot-Client/issues';

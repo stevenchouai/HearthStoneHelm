@@ -35,6 +35,7 @@ Key study and engineering topics covered in this workspace:
 - **Offline Simulation & Local Model Training Center (PyTorch / ExIt / Gumbel)**: Built on top of the high-speed offline simulator `FasterStone` and upstream [`HearthPilot`](https://github.com/AmazingAmbudance/HearthPilot), offering a desktop UI for online self-play and offline rollout training, hardware backend detection (Apple Silicon `Metal MPS`, Windows NVIDIA `cu132`/`cu128`/`cu124`, or `CPU`), time-budgeted round planning, 30-card deckstring validation, round-level pause/resume, and `.zip` experiment archives.
 - **Same-Seed Mirrored Paired Evaluation**: Eliminates draw-order variance by running baseline and candidate models across identical seeds with swapped first/second player turns (40–500 simulated games), reporting net win-rate delta (`pp`), McNemar significance `p`-values, going-first/second splits, and learning curves for both full-pool and single-deck ablations.
 - **Model Engineering & Zero-Source Portable Graphs (`.pt2`)**: Includes a PyTorch 2 `torch.export` packaging and numerical parity verifier (`scripts/export_portable_model.py`) for exporting modified Python neural networks as standalone `.pt2` inference graphs, alongside isolated management for experimental community `HearthPilot` branches (`.zip` or Git) without overwriting the built-in baseline.
+- **Arena Experiment Workbench (Statistical Draft Scoring & Read-Only Overlay)**: Inspired by [`HdtArenaHelper`](https://github.com/dokson/HdtArenaHelper), implements an Arena draft scoring engine backed by public HSReplay statistics with **Bayesian win-rate shrinkage, L2 ridge-regression calibration (`fit_ridge.py`), mana-curve adjustments, tribe/mechanic synergy bonuses, and legendary package (1+3) evaluation**; provides a pixel-aligned cross-platform read-only draft overlay with live `Arena.log` deck/curve synchronization, plus an optional Windows external-adapter (NetEase Box DOM) comparison mode with strict ticket/gold safety gates (Runestones strictly prohibited).
 - **MIT Open Policy Research Protocol (`hshelm-protocol`)**: Enables ML and algorithm learners to test pure-Python heuristic search, MCTS, RL services, or LLM HTTP endpoints without PyTorch or `.NET` boilerplate via [`packages/hshelm-strategy-template`](packages/hshelm-strategy-template) and run offline head-to-head simulator benchmarks with `eval_sim.py`.
 - **Cross-Platform Desktop Engineering & Portless IPC**: Demonstrates Electron 34 + React 18 + Ant Design 5 communicating with an embedded Python 3.12 / `.NET 10` backend purely over stdio NDJSON JSON-RPC (zero local network ports), paired with renderer crash diagnostics (`render-guard.cjs`) and atomic concurrent SQLite configuration storage.
 - **Read-Only Log State Machine & Offline Replay (Ported from `hslegend-arriver`)**: Refactors community-originated `Power.log` / `Decks.log` incremental state tracking and read-only HUD visualization for offline replay verification (`scripts/replay_pilot.py`) and study of complex game-log events (Discover, Choose One, `RESET_GAME` timeline reconstruction).
@@ -51,7 +52,14 @@ Key study and engineering topics covered in this workspace:
 
 ---
 
-## Quickstart (Source Study & Offline Experiments)
+## Quickstart (Prebuilt Releases & Source Study)
+
+### 0. Download Prebuilt Desktop Releases (GitHub Releases)
+
+Download standalone cross-platform packages (bundling Python 3.12, PyTorch, `.NET 10` FasterStone offline simulator, and baseline weights) from [GitHub Releases](https://github.com/xingbofeng/HearthPilot-Client/releases/latest):
+
+- **Windows 10 / 11 (`x64`)**: `HearthPilot-Client-Setup-1.0.0-win-x64.exe` (standard installer) or `HearthPilot-Client-Portable-1.0.0-win-x64.exe` (portable edition, runs with standard `asInvoker` privileges).
+- **macOS Apple Silicon (`arm64`)**: `HearthPilot-Client-1.0.0-arm64.dmg` (drag into `/Applications`; for ad-hoc signed builds, run `xattr -cr /Applications/HearthPilot-Client.app` once if Gatekeeper quarantines the app).
 
 ### 1. Development Environment Setup
 
@@ -101,7 +109,15 @@ Open the **Model Training** view in the desktop workbench (on macOS, select **Tr
 
 👉 **[Custom Models & Experimental HearthPilot Engines Guide (Chinese)](docs/CUSTOM_MODELS.md)**
 
-### 4. Implementing a Custom Research Policy (MIT Open SDK)
+### 4. Arena Experiment Workbench (Statistical Draft Scorer & Read-Only Overlay)
+
+Open **AI Evaluation Workbench → Arena** to explore Arena draft scoring models and cross-platform overlay geometry:
+
+- **Public-Stats Draft Scorer (`hshelm_strategies.arena`)**: Fetches live HSReplay public Arena stats (with 24h local caching) and combines Bayesian win-rate shrinkage, L2 ridge-regression calibration (`fit_ridge.py`), mana-curve fit, synergy deltas, and legendary package (1+3) averages, falling back cleanly to local `cards.json` heuristics offline.
+- **Cross-Platform Read-Only Draft Overlay**: Parses `Arena.log` incrementally to display live drafted cards and mana curves, rendering pixel-aligned candidate plaques across Hero Pick, Legendary Package Pick, and Card Pick screens without touching the mouse (macOS & Windows).
+- **Windows External Adapter Experiment**: Optionally pairs with the Windows external adapter (NetEase Box DOM) for draft-to-match state-machine experiments, guarded by opt-in Tavern Ticket / Gold safety gates (never touches Runestones).
+
+### 5. Implementing a Custom Research Policy (MIT Open SDK)
 
 To benchmark your own Python heuristic, tree search, RL service, or LLM HTTP endpoint against `FasterStone`:
 
@@ -120,7 +136,7 @@ To benchmark your own Python heuristic, tree search, RL service, or LLM HTTP end
    ```bash
    uv run python packages/hshelm-strategy-template/eval_sim.py --deck1 打脸法 --deck2 艾雅贼 --seeds 10
    ```
-3. Optionally mount the plugin directory, `.zip`, or remote HTTP service in **System Settings → Open SDK · External Strategy Plugins** for read-only decision inspection.
+3. Optionally mount the plugin directory, `.zip`, or remote HTTP service in **AI Evaluation Workbench → Switch Engine → Manage External Strategies** for read-only decision inspection.
 
 ---
 
@@ -134,8 +150,8 @@ The workspace is structured into four strictly separated layers with explicit li
 2. **Offline Simulation & Neural Training Layer (`packages/hshelm-sim-pilot/`)**: Encapsulates the clean upstream `vendor/HearthPilot` submodule, `.NET 10` FasterStone simulation host (`HsHelmSimHost`), self-play training & paired evaluation orchestration, zero-source `.pt2` export, and isolated experimental branch management.
 3. **Open Research Protocol & Non-Neural Strategy Examples (`packages/hshelm-protocol/` + `packages/hshelm-strategies/`)**:
    - `hshelm-protocol` (MIT): Model-agnostic `GameObservation` / `GameAction` / `DecisionTrace` / `StrategyProvider` contracts and `.jsonl.zst` trajectory recording;
-   - `hshelm-strategies` (GPL-3.0): Pure-Python heuristic baseline policies (`rule:tempo`, `rule:aggro`, `rule:control`, `rule:midrange`) plus legacy external-source adapter code migrated from upstream `hslegend-arriver` for structural reference.
-4. **Log State Machine & Interaction Layer (`packages/hshelm-operator/`, ported from `hslegend-arriver` / `AutoHS`)**: Zero PyTorch / zero `.NET` dependencies; handles `Power.log` / `Decks.log` incremental state parsing, card catalog indexing, canonical `GameObservation` adaptation, isolated plugin subprocess transport, and platform viewport geometry—supporting offline log replay and read-only analysis.
+   - `hshelm-strategies` (GPL-3.0): Pure-Python heuristic baseline policies (`rule:tempo`, `rule:aggro`, `rule:control`, `rule:midrange`), the Arena statistical draft scorer (`hshelm_strategies.arena` with Bayesian shrinkage & ridge calibration), plus legacy external-source adapter code migrated from upstream `hslegend-arriver` for structural reference.
+4. **Log State Machine & Interaction Layer (`packages/hshelm-operator/`, ported from `hslegend-arriver` / `AutoHS`)**: Zero PyTorch / zero `.NET` dependencies; handles `Power.log` / `Decks.log` / `Arena.log` incremental state parsing, card catalog indexing, canonical `GameObservation` adaptation, isolated plugin subprocess transport, and platform viewport geometry—supporting offline log replay and read-only analysis.
 
 ---
 
@@ -163,6 +179,7 @@ HearthPilot-Client/
 │   └── engine/                        #   Modular Python desktop service backend
 │       ├── rpc_server.py              #     stdio NDJSON request dispatcher
 │       ├── training.py                #     Training, paired evaluation & model registry RPCs
+│       ├── arena.py                   #     Arena draft scoring, read-only overlay & experiment RPCs
 │       ├── plugins.py                 #     Open SDK external policy lifecycle RPCs
 │       ├── settings.py / state.py     #     Configuration, state snapshots & log streaming
 │       └── ...                        #     Legacy session adapters migrated from hslegend-arriver
@@ -178,7 +195,7 @@ HearthPilot-Client/
 │   │   ├── dotnet/                    #     HsHelmSimHost (.NET 10 offline simulation host)
 │   │   └── vendor/HearthPilot/        #     [Git Submodule] Upstream AmazingAmbudance/HearthPilot
 │   ├── hshelm-operator/               #   [GPL-3.0] Log parser & interaction layer ported from hslegend-arriver
-│   └── hshelm-strategies/             #   [GPL-3.0] Pure-Python heuristic baselines & migrated adapter code
+│   └── hshelm-strategies/             #   [GPL-3.0] Heuristic baselines, Arena statistical scorer & migrated adapters
 │
 ├── scripts/                           # Offline replay, export, build & upstream sync utilities
 │   ├── replay_pilot.py                #   Offline Power.log replay & policy inference verifier
@@ -192,6 +209,7 @@ HearthPilot-Client/
     ├── test_training_center.py        #   Training, paired eval, pause/resume & model registry tests
     ├── test_portable_model.py         #   .pt2 export/load & dynamic-shape guard tests
     ├── test_custom_pilot_manager.py   #   Experimental fork import, XML sync & isolation tests
+    ├── test_arena_draft.py / test_arena_safety.py # Arena scorer, draft state-machine & safety gate tests
     ├── test_sdk_integration_and_packaging.py # Portless stdio RPC & plugin lifecycle tests
     └── test_macos_port_and_pilot.py / test_bundled_runtime.py / test_upstream_tooling.py ...
 ```

@@ -1,6 +1,6 @@
 {
   "name": "hearthpilot-client-desktop",
-  "version": "1.4.0",
+  "version": "1.0.0",
   "description": "HearthPilot-Client — Cross-Platform Card-Game AI Research & Offline Simulation Workbench (Electron + Ant Design 5 + HearthPilot)",
   "main": "main.cjs",
   "author": "HearthPilot-Client",
@@ -112,7 +112,7 @@
     ],
     "afterPack": "./afterPack.cjs",
     "mac": {
-      "category": "public.app-category.games",
+      "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
       "identity": null,
       "darkModeSupport": true,

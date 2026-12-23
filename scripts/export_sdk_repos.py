@@ -46,7 +46,7 @@ def export_repos(target_dir: Path) -> None:
         subprocess.run(["git", "init", "-b", "main"], cwd=str(dst), check=True, capture_output=True)
         subprocess.run(["git", "add", "."], cwd=str(dst), check=True, capture_output=True)
         subprocess.run(
-            ["git", "commit", "-m", f"chore: initial export of {pkg} from HearthStoneHelm monorepo"],
+            ["git", "commit", "-m", f"chore: initial export of {pkg} from HearthPilot-Client monorepo"],
             cwd=str(dst),
             check=True,
             capture_output=True,
